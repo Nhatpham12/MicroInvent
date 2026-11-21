@@ -64,6 +64,20 @@ services:
     ports:
       - "8080:8080"
 
+  # BFF cho frontend: giữ token phía server, FE chỉ gọi /api của BFF (cổng 3000). Chạy FE dev (Vite) thì proxy /api sang đây.
+  bff:
+    build:
+      context: ../Bff
+    image: microinvent/bff
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
+      DEFAULT_TENANT: ${DEFAULT_TENANT:-tigernet}
+      ALLOWED_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    depends_on:
+      - api-gateway
+    ports:
+      - "3000:3000"
+
   tenant-service:
     build:
       context: .

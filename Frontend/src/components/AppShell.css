@@ -51,19 +51,6 @@
   gap: 16px;
 }
 
-.mock-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  border: 1px solid #ffe58f;
-  border-radius: 20px;
-  padding: 4px 10px;
-  color: #ad6800;
-  background: #fffbe6;
-  font-size: 12px;
-}
-
-.mock-indicator > span,
 .sidebar-footer-dot {
   width: 7px;
   height: 7px;
@@ -254,11 +241,6 @@
     font-size: 14px;
   }
 
-  .mock-indicator {
-    padding: 3px 7px;
-    font-size: 10px;
-  }
-
   .header-right {
     gap: 9px;
   }
@@ -299,4 +281,8 @@
     min-height: calc(100vh - 108px);
     margin-left: 0;
   }
+}
+
+.logout-button {
+  white-space: nowrap;
 }

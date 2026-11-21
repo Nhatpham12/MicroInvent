@@ -1,5 +1,8 @@
-import { NavLink } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { NavLink } from 'react-router-dom'
+import { fetchUnreadCount } from '../api/auth'
+import { useAuthStore } from '../features/auth/authStore'
 import './AppShell.css'
 
 const navigation = [
@@ -22,7 +25,24 @@ type AppShellProps = {
   children: ReactNode
 }
 
+function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  return (words.length > 1 ? words[0]![0]! + words[words.length - 1]![0]! : (words[0] ?? '?').slice(0, 2)).toLocaleUpperCase('vi')
+}
+
 export function AppShell({ activePath, children }: AppShellProps) {
+  const user = useAuthStore((state) => state.user)
+  const logout = useAuthStore((state) => state.logout)
+  const [unread, setUnread] = useState(0)
+
+  // Số cảnh báo chưa đọc cho chấm đỏ ở chuông; lỗi thì coi như 0 (không làm hỏng màn chính).
+  useEffect(() => {
+    fetchUnreadCount().then(setUnread).catch(() => setUnread(0))
+  }, [activePath])
+
+  const displayName = user?.fullName || user?.username || ''
+  const warehouse = user?.defaultWarehouse?.name ?? (user?.allWarehouses ? 'Tất cả kho' : 'Chưa chọn')
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -33,19 +53,21 @@ export function AppShell({ activePath, children }: AppShellProps) {
           <span>MicroInvent</span>
         </NavLink>
         <div className="header-right">
-          <span className="mock-indicator">
-            <span />
-            Dữ liệu mẫu
-          </span>
-          <button className="header-icon-button" aria-label="Thông báo" type="button">
+          <button
+            aria-label={unread > 0 ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'}
+            className="header-icon-button"
+            type="button"
+          >
             ♧
-            <span className="notification-dot" />
+            {unread > 0 && <span className="notification-dot" />}
           </button>
           <span className="header-divider" />
-          <button className="profile-button" type="button">
-            <span className="profile-avatar">NA</span>
-            <span className="profile-name">Nguyễn An</span>
-            <span className="profile-chevron">⌄</span>
+          <span className="profile-button">
+            <span className="profile-avatar" aria-hidden="true">{initials(displayName)}</span>
+            <span className="profile-name">{displayName}</span>
+          </span>
+          <button className="text-action logout-button" onClick={() => void logout()} type="button">
+            Đăng xuất
           </button>
         </div>
       </header>
@@ -81,7 +103,7 @@ export function AppShell({ activePath, children }: AppShellProps) {
         </nav>
         <div className="sidebar-footer">
           <span className="sidebar-footer-dot" />
-          <span>Kho mặc định: HN01</span>
+          <span>Kho mặc định: {warehouse}</span>
         </div>
       </aside>
 

@@ -4,8 +4,10 @@ export type CatalogRow = {
   id: number
   code: string
   name: string
-  [key: string]: string | number | boolean
+  [key: string]: string | number | boolean | null | undefined
 }
+
+export type Option = { value: string; label: string }
 
 export type CatalogField = {
   key: string
@@ -13,8 +15,14 @@ export type CatalogField = {
   placeholder: string
   required?: boolean
   type?: 'text' | 'number' | 'email' | 'select' | 'checkbox'
-  options?: string[]
+  options?: Option[]
+  /** Options lấy từ danh sách nhóm sản phẩm (BFF /catalog/lookups) thay vì cố định. */
+  optionsFrom?: 'groups'
+  /** Mã chỉ nhập khi tạo; backend không cho đổi sau đó. */
+  createOnly?: boolean
 }
+
+export type CatalogFilter = { key: string; label: string; options?: Option[]; optionsFrom?: 'groups' }
 
 export type CatalogConfig = {
   kind: CatalogKind
@@ -23,80 +31,24 @@ export type CatalogConfig = {
   action: string
   searchPlaceholder: string
   tabs: { label: string; value: string }[]
-  filters: { key: string; label: string; options: string[] }[]
+  /** Tên tham số query ứng với tab đang chọn (tab "all" thì không gửi). */
+  tabParam?: string
+  filters: CatalogFilter[]
   columns: { key: string; label: string; width: number }[]
   fields: CatalogField[]
-  codePrefix: string
-  seed: CatalogRow[]
+  /** Danh sách chỉ che số tài khoản / CCCD; mở xem/sửa phải lấy chi tiết để có giá trị đầy đủ (nếu được phép). */
+  hasDetail: boolean
 }
 
-const groupNames = ['Phụ kiện', 'Thiết bị ngoại vi', 'Lưu trữ', 'Mạng', 'Màn hình']
-const productNames = [
-  'Cáp HDMI 2m',
-  'Chuột không dây',
-  'Bàn phím cơ',
-  'Màn hình 24 inch',
-  'Ổ cứng SSD 512GB',
-  'Router Wi-Fi 6',
-  'Webcam Full HD',
-  'Tai nghe Bluetooth',
-  'Hub USB-C 7 cổng',
-  'Ổ cứng di động 1TB',
-  'Bộ phát Wi-Fi Mesh',
-  'Microphone USB',
-]
-const companies = [
-  'Công ty An Phát',
-  'Cửa hàng Minh Khoa',
-  'Công ty Việt Tiến',
-  'Công ty Hoàng Long',
-  'Công ty Sao Mai',
-  'Công ty Đại Việt',
-  'Công ty Bình Minh',
+const sortOptions: Option[] = [
+  { value: 'name,asc', label: 'Tên A-Z' },
+  { value: 'name,desc', label: 'Tên Z-A' },
 ]
 
-const productSeed: CatalogRow[] = productNames.map((name, index) => ({
-  id: index + 1,
-  code: `SP-${String(index + 1).padStart(4, '0')}`,
-  name,
-  group: groupNames[index % groupNames.length],
-  unit: index % 3 === 0 ? 'Bộ' : 'Cái',
-  defaultPriceIn: 180_000 + index * 75_000,
-  defaultPriceOut: 240_000 + index * 95_000,
-  hasSerial: index % 3 !== 0,
-  warrantyMonths: index % 3 === 0 ? 6 : 12,
-  minStock: 5 + (index % 4) * 5,
-  stockAvailable: index % 4 === 0 ? 2 : 18 + index * 3,
-}))
-
-const groupSeed: CatalogRow[] = groupNames.map((name, index) => ({
-  id: index + 1,
-  code: `NSP-${String(index + 1).padStart(2, '0')}`,
-  name,
-  productCount: 12 + index * 7,
-  createdAt: `0${index + 1}/11/2026`,
-}))
-
-const supplierSeed: CatalogRow[] = companies.map((name, index) => ({
-  id: index + 1,
-  code: `NCC-${String(index + 1).padStart(3, '0')}`,
-  name,
-  taxCode: `01012345${String(index + 1).padStart(2, '0')}`,
-  phoneFax: `028 38${String(1000 + index).slice(-4)}`,
-  email: `contact${index + 1}@example.com`,
-  address: `Quận ${index + 1}, TP. Hồ Chí Minh`,
-}))
-
-const customerSeed: CatalogRow[] = companies.map((name, index) => ({
-  id: index + 1,
-  code: `KH-${String(index + 1).padStart(3, '0')}`,
-  name,
-  customerType: index % 2 === 0 ? 'BUSINESS' : 'RETAIL',
-  taxCode: index % 2 === 0 ? `03012345${String(index + 1).padStart(2, '0')}` : '—',
-  phone: `09${String(12345670 + index)}`,
-  email: `khach${index + 1}@example.com`,
-  address: `Quận ${index + 1}, TP. Hồ Chí Minh`,
-}))
+const customerTypes: Option[] = [
+  { value: 'RETAIL', label: 'Bán lẻ' },
+  { value: 'BUSINESS', label: 'Doanh nghiệp' },
+]
 
 export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
   products: {
@@ -110,24 +62,33 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
       { label: 'Có serial', value: 'serial' },
       { label: 'Dưới ngưỡng tồn', value: 'low-stock' },
     ],
+    tabParam: 'tab',
     filters: [
-      { key: 'group', label: 'Nhóm sản phẩm', options: ['Tất cả nhóm', ...groupNames] },
-      { key: 'serial', label: 'Có serial', options: ['Tất cả', 'Có serial', 'Không serial'] },
+      { key: 'groupId', label: 'Nhóm sản phẩm', optionsFrom: 'groups' },
+      {
+        key: 'hasSerial',
+        label: 'Có serial',
+        options: [
+          { value: 'true', label: 'Có serial' },
+          { value: 'false', label: 'Không serial' },
+        ],
+      },
     ],
     columns: [
       { key: 'code', label: 'Mã SP', width: 110 },
-      { key: 'name', label: 'Tên sản phẩm', width: 240 },
-      { key: 'group', label: 'Nhóm', width: 140 },
-      { key: 'unit', label: 'Đơn vị', width: 80 },
+      { key: 'name', label: 'Tên sản phẩm', width: 220 },
+      { key: 'group', label: 'Nhóm', width: 130 },
+      { key: 'unit', label: 'Đơn vị', width: 70 },
       { key: 'defaultPriceIn', label: 'Giá nhập', width: 110 },
       { key: 'defaultPriceOut', label: 'Giá bán', width: 110 },
-      { key: 'hasSerial', label: 'Serial', width: 90 },
+      { key: 'stockAvailable', label: 'Tồn khả dụng', width: 110 },
+      { key: 'hasSerial', label: 'Serial', width: 80 },
       { key: 'warrantyMonths', label: 'Bảo hành', width: 100 },
     ],
     fields: [
-      { key: 'code', label: 'Mã sản phẩm', placeholder: 'Nhập mã', required: true },
+      { key: 'code', label: 'Mã sản phẩm', placeholder: 'Nhập mã', required: true, createOnly: true },
       { key: 'name', label: 'Tên sản phẩm', placeholder: 'Nhập tên', required: true },
-      { key: 'group', label: 'Nhóm sản phẩm', placeholder: 'Chọn nhóm', required: true, type: 'select', options: groupNames },
+      { key: 'groupId', label: 'Nhóm sản phẩm', placeholder: 'Chọn nhóm', required: true, type: 'select', optionsFrom: 'groups' },
       { key: 'unit', label: 'Đơn vị', placeholder: 'Cái / Bộ', required: true },
       { key: 'defaultPriceIn', label: 'Giá nhập mặc định', placeholder: '0', type: 'number' },
       { key: 'defaultPriceOut', label: 'Giá bán mặc định', placeholder: '0', type: 'number' },
@@ -136,8 +97,7 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
       { key: 'warrantyMonths', label: 'Bảo hành (tháng)', placeholder: '0', type: 'number' },
       { key: 'hasSerial', label: 'Quản lý theo serial', placeholder: '', type: 'checkbox' },
     ],
-    codePrefix: 'SP',
-    seed: productSeed,
+    hasDetail: false,
   },
   groups: {
     kind: 'groups',
@@ -146,19 +106,19 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
     action: '+ Thêm nhóm',
     searchPlaceholder: 'Tìm mã, tên nhóm…',
     tabs: [{ label: 'Tất cả', value: 'all' }],
-    filters: [{ key: 'sort', label: 'Sắp xếp', options: ['Tên A-Z', 'Tên Z-A'] }],
+    filters: [{ key: 'sort', label: 'Sắp xếp', options: sortOptions }],
     columns: [
-      { key: 'code', label: 'Mã nhóm', width: 160 },
-      { key: 'name', label: 'Tên nhóm', width: 400 },
-      { key: 'productCount', label: 'Số sản phẩm', width: 160 },
-      { key: 'createdAt', label: 'Ngày tạo', width: 160 },
+      { key: 'code', label: 'Mã nhóm', width: 140 },
+      { key: 'name', label: 'Tên nhóm', width: 260 },
+      { key: 'description', label: 'Mô tả', width: 260 },
+      { key: 'productCount', label: 'Số sản phẩm', width: 130 },
     ],
     fields: [
-      { key: 'code', label: 'Mã nhóm', placeholder: 'Nhập mã nhóm', required: true },
+      { key: 'code', label: 'Mã nhóm', placeholder: 'Nhập mã nhóm', required: true, createOnly: true },
       { key: 'name', label: 'Tên nhóm', placeholder: 'Nhập tên nhóm', required: true },
+      { key: 'description', label: 'Mô tả', placeholder: 'Nhập mô tả' },
     ],
-    codePrefix: 'NSP',
-    seed: groupSeed,
+    hasDetail: false,
   },
   suppliers: {
     kind: 'suppliers',
@@ -167,7 +127,7 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
     action: '+ Thêm NCC',
     searchPlaceholder: 'Tìm mã, tên, mã số thuế…',
     tabs: [{ label: 'Tất cả', value: 'all' }],
-    filters: [{ key: 'sort', label: 'Sắp xếp', options: ['Tên A-Z', 'Tên Z-A'] }],
+    filters: [{ key: 'sort', label: 'Sắp xếp', options: sortOptions }],
     columns: [
       { key: 'code', label: 'Mã NCC', width: 100 },
       { key: 'name', label: 'Tên nhà cung cấp', width: 230 },
@@ -177,7 +137,7 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
       { key: 'address', label: 'Địa chỉ', width: 210 },
     ],
     fields: [
-      { key: 'code', label: 'Mã NCC', placeholder: 'Nhập mã', required: true },
+      { key: 'code', label: 'Mã NCC', placeholder: 'Để trống để tự sinh', createOnly: true },
       { key: 'name', label: 'Tên nhà cung cấp', placeholder: 'Nhập tên', required: true },
       { key: 'taxCode', label: 'Mã số thuế', placeholder: 'Nhập mã số thuế', required: true },
       { key: 'phoneFax', label: 'SĐT / Fax', placeholder: 'Nhập số điện thoại' },
@@ -187,8 +147,7 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
       { key: 'bankAccountNo', label: 'Số tài khoản', placeholder: 'Nhập số tài khoản' },
       { key: 'bankName', label: 'Ngân hàng', placeholder: 'Nhập tên ngân hàng' },
     ],
-    codePrefix: 'NCC',
-    seed: supplierSeed,
+    hasDetail: true,
   },
   customers: {
     kind: 'customers',
@@ -201,9 +160,8 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
       { label: 'Bán lẻ', value: 'RETAIL' },
       { label: 'Doanh nghiệp', value: 'BUSINESS' },
     ],
-    filters: [
-      { key: 'customerType', label: 'Loại khách', options: ['Tất cả loại', 'Bán lẻ', 'Doanh nghiệp'] },
-    ],
+    tabParam: 'customerType',
+    filters: [{ key: 'customerType', label: 'Loại khách', options: customerTypes }],
     columns: [
       { key: 'code', label: 'Mã KH', width: 100 },
       { key: 'name', label: 'Tên khách hàng', width: 220 },
@@ -211,28 +169,18 @@ export const catalogConfigs: Record<CatalogKind, CatalogConfig> = {
       { key: 'taxCode', label: 'Mã số thuế', width: 130 },
       { key: 'phone', label: 'SĐT', width: 130 },
       { key: 'email', label: 'Email', width: 180 },
-      { key: 'address', label: 'Địa chỉ', width: 110 },
+      { key: 'address', label: 'Địa chỉ', width: 160 },
     ],
     fields: [
-      { key: 'code', label: 'Mã khách hàng', placeholder: 'Nhập mã', required: true },
+      { key: 'code', label: 'Mã khách hàng', placeholder: 'Để trống để tự sinh', createOnly: true },
       { key: 'name', label: 'Tên khách hàng', placeholder: 'Nhập tên', required: true },
-      { key: 'customerType', label: 'Loại khách', placeholder: 'Chọn loại khách', required: true, type: 'select', options: ['Bán lẻ', 'Doanh nghiệp'] },
+      { key: 'customerType', label: 'Loại khách', placeholder: 'Chọn loại khách', required: true, type: 'select', options: customerTypes },
       { key: 'taxCode', label: 'Mã số thuế (doanh nghiệp)', placeholder: 'Nhập mã số thuế' },
       { key: 'idCardNo', label: 'CCCD / CMND', placeholder: 'Nhập số giấy tờ' },
       { key: 'phone', label: 'Số điện thoại', placeholder: 'Nhập số điện thoại' },
       { key: 'email', label: 'Email', placeholder: 'name@congty.com', type: 'email' },
       { key: 'address', label: 'Địa chỉ', placeholder: 'Nhập địa chỉ' },
     ],
-    codePrefix: 'KH',
-    seed: customerSeed,
+    hasDetail: true,
   },
-}
-
-export function newCatalogRows(): Record<CatalogKind, CatalogRow[]> {
-  return {
-    products: productSeed.map((row) => ({ ...row })),
-    groups: groupSeed.map((row) => ({ ...row })),
-    suppliers: supplierSeed.map((row) => ({ ...row })),
-    customers: customerSeed.map((row) => ({ ...row })),
-  }
 }
