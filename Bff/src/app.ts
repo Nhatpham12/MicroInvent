@@ -9,6 +9,8 @@ import { Gateway } from './gateway.js'
 import { authRoutes } from './routes/auth.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { miscRoutes } from './routes/misc.js'
+import { receiptRoutes } from './routes/receipts.js'
+import { userRoutes } from './routes/users.js'
 import { SessionStore } from './session.js'
 import type { Session } from './session.js'
 import { SESSION_COOKIE, cookieOptions } from './sessionCookie.js'
@@ -114,6 +116,8 @@ export function buildApp(config: Config, overrides: Partial<Deps> = {}): Fastify
   miscRoutes(app, ctx)
   authRoutes(app, ctx)
   catalogRoutes(app, ctx)
+  receiptRoutes(app, ctx)
+  userRoutes(app, ctx)
   return app
 }
 

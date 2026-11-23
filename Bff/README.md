@@ -31,13 +31,23 @@ Trình duyệt ──cookie phiên (HttpOnly)──▶ BFF :3000 ──Bearer JW
 | GET/POST/PUT/DELETE | `/catalog/product-groups[/:id]` | BFF sắp xếp + phân trang (backend trả cả danh sách); không có GET `/:id` |
 | GET/POST/PUT/DELETE | `/catalog/suppliers[/:id]` | số tài khoản bị che (`******6789`) gửi lại khi sửa sẽ bị BFF bỏ để không ghi đè số thật |
 | GET/POST/PUT/DELETE | `/catalog/customers[/:id]` | tương tự với `idCardNo`; lọc `customerType` |
+| GET | `/receipts` | phiếu nhập: `q, warehouseId, supplierId, status, from, to (yyyy-MM-dd), page, size ≤ 50, sort`; mỗi phiếu có `warehouse {id,code,name}`, `supplierName`, `customerName` |
+| GET/POST/PUT | `/receipts[/:id]` | chi tiết / tạo / sửa; dòng phiếu có `productCode`, `productName`, `unit` (từ snapshot sản phẩm) |
+| POST | `/receipts/:id/confirm` · `/receipts/:id/cancel` | xác nhận (cộng tồn) / hủy (đảo tồn) |
+| GET | `/receipts/lookups` | `{warehouses:[{id,code,name}]}` cho ô chọn kho |
+| GET/POST/PUT | `/users[/:id]` | lọc `keyword, role, active, warehouseId`; có `defaultWarehouse`, chi tiết có `warehouses[].warehouse` |
+| PATCH | `/users/:id/status` | `{active?, unlock?}` |
+| PUT | `/users/:id/warehouses` | `{warehouses:[{warehouseId, canWrite}], defaultWarehouseId}` (thay toàn bộ) |
+| POST | `/users/:id/reset-password` | `{newPassword}` |
+| GET | `/users/lookups` | `{roles:[{id,code,name,allWarehouses}], warehouses}` |
 | GET | `/notifications/unread-count` | chấm đỏ ở chuông |
 | GET | `/health` | |
 
-Chưa có (ngoài phạm vi các màn hiện tại): ảnh/Excel sản phẩm, kho, phiếu nhập/xuất, WebSocket thông báo.
+Chưa có (ngoài phạm vi các màn hiện tại): ảnh/Excel sản phẩm, quản lý kho, phiếu xuất / thuê, báo cáo, WebSocket thông báo.
 
 Giới hạn đã biết:
 - Tab "Dưới ngưỡng tồn" lấy `GET /stocks/low` (theo từng kho), gộp theo sản phẩm, tối đa 50 sản phẩm (`meta.truncated`); backend chưa có API lọc sản phẩm theo danh sách id nên BFF phải gọi từng sản phẩm.
+- Danh sách phiếu nhập gọi thêm 1 lần cho mỗi NCC / khách khác nhau trong trang (backend chưa có API tra nhiều NCC một lần). Gateway giới hạn 20 request/giây/người dùng nên trang lớn có thể thiếu tên (trả `null`), phiếu vẫn đủ.
 - Phiên lưu trong bộ nhớ một tiến trình: restart BFF thì người dùng đăng nhập lại; chạy nhiều bản BFF cần sticky session hoặc đổi sang kho phiên dùng chung (Redis).
 
 ## Chạy
@@ -47,7 +57,7 @@ cd Bff
 copy .env.example .env      # sửa nếu gateway không ở localhost:8080
 npm ci
 npm run dev                 # http://localhost:3000
-npm test                    # 33 test với gateway giả
+npm test                    # 46 test với gateway giả
 npm run typecheck
 ```
 

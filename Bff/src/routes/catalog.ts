@@ -13,35 +13,18 @@ import {
   supplierBody,
 } from '../schemas.js'
 import type { Session } from '../session.js'
+import { mapLimit, paginate } from '../util.js'
+import type { Page } from '../util.js'
+import { makeRelay } from './relay.js'
 
 type Product = { id: number; name: string; code: string; groupId: number; groupName: string; hasSerial: boolean }
 type Group = { id: number; code: string; name: string; productCount: number }
-type Page<T> = { content: T[]; page: number; size: number; totalElements: number; totalPages: number }
 
 /** Số dòng tối đa của tab "Dưới ngưỡng tồn": mỗi dòng cần thêm 2 lần gọi backend nên phải có trần. */
 const MAX_LOW_STOCK = 50
-/** Số lần gọi song song tới gateway cho một request (gateway giới hạn 20 request/giây/người dùng). */
-const CONCURRENCY = 5
 
 export function catalogRoutes(app: FastifyInstance, ctx: Ctx): void {
-  const call = (req: FastifyRequest, session: Session, method: string, path: string, extra: object = {}) =>
-    ctx.gateway.call(session, method, path, { ip: req.ip, headers: ctx.forward(req), ...extra })
-
-  // Gọi backend rồi (nếu thành công) đổi data bằng `map`. Bất kỳ lỗi nào được chuyển nguyên khuôn cho client.
-  const relay = async (
-    req: FastifyRequest,
-    reply: FastifyReply,
-    method: string,
-    path: string,
-    extra: object = {},
-    map: (data: any) => unknown = (data) => data,
-  ) => {
-    const session = ctx.session(req, reply)
-    if (!session) return reply
-    const result = await call(req, session, method, path, extra)
-    if (!result.body.success) return ctx.reply(reply, result)
-    return ctx.reply(reply, { ...result, body: { ...result.body, data: map(result.body.data) } })
-  }
+  const { call, relay } = makeRelay(ctx)
 
   // CRUD chung cho một loại danh mục: chi tiết, tạo, sửa, xóa.
   const crud = (
@@ -190,11 +173,6 @@ function toRow(product: Product, stockAvailable?: number | null) {
   return { ...product, group: product.groupName, ...(stockAvailable === undefined ? {} : { stockAvailable }) }
 }
 
-function paginate<T>(list: T[], page: number, size: number): Page<T> {
-  const totalPages = Math.max(1, Math.ceil(list.length / size))
-  return { content: list.slice(page * size, (page + 1) * size), page, size, totalElements: list.length, totalPages }
-}
-
 function sortGroups<T extends { name: string; code: string; productCount: number }>(list: T[], sort?: string): T[] {
   const [field = 'name', direction = 'asc'] = (sort ?? '').split(',')
   const key = field === 'code' || field === 'productCount' ? field : 'name'
@@ -204,18 +182,4 @@ function sortGroups<T extends { name: string; code: string; productCount: number
     const y = b[key as keyof T]
     return factor * (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'vi'))
   })
-}
-
-/** map song song nhưng tối đa CONCURRENCY tác vụ cùng lúc, giữ nguyên thứ tự kết quả. */
-async function mapLimit<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await fn(items[index] as T)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker))
-  return results
 }

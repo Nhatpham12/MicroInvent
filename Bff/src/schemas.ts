@@ -79,3 +79,66 @@ export const idParam = z.object({ id: z.coerce.number().int().positive() })
 export function isMasked(value: string | null | undefined): boolean {
   return typeof value === 'string' && value.startsWith('*')
 }
+
+const bool = z.boolean().nullish()
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+
+// ---- Phiếu nhập (procurement-service)
+export const receiptQuery = pageQuery.omit({ keyword: true }).extend({
+  q: z.string().max(100).optional(),
+  warehouseId: z.coerce.number().int().positive().optional(),
+  supplierId: z.coerce.number().int().positive().optional(),
+  status: z.enum(['DRAFT', 'CONFIRMED', 'CANCELLED']).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+})
+
+export const receiptBody = z.object({
+  warehouseId: num,
+  sourceType: z.enum(['SUPPLIER', 'RETAIL_CUSTOMER', 'OTHER']).nullish(),
+  supplierId: num,
+  customerId: num,
+  receiptDate: str,
+  contractNo: str,
+  trackingNo: str,
+  bankPaymentRef: str,
+  vatRate: z.enum(['NONE', '0', '5', '8', '10']).nullish(),
+  note: str,
+  lines: z
+    .array(
+      z.object({
+        productId: num,
+        qty: num,
+        unitPrice: num,
+        serials: z.array(z.string()).max(1000).nullish(),
+        conditionNote: str,
+      }),
+    )
+    .max(200)
+    .nullish(),
+})
+
+// ---- Người dùng & phân quyền (identity-service)
+export const userQuery = pageQuery.extend({
+  role: z.string().regex(/^[A-Z_]{1,30}$/).optional(),
+  active: z.enum(['true', 'false']).optional(),
+  warehouseId: z.coerce.number().int().positive().optional(),
+})
+
+const warehouseAccess = z.array(z.object({ warehouseId: num, canWrite: bool })).max(100)
+
+export const userCreateBody = z.object({
+  username: str,
+  email: str,
+  fullName: str,
+  phone: str,
+  role: str,
+  password: str,
+  warehouses: warehouseAccess.nullish(),
+  defaultWarehouseId: num,
+})
+
+export const userUpdateBody = z.object({ email: str, fullName: str, phone: str, role: str })
+export const userStatusBody = z.object({ active: bool, unlock: bool })
+export const assignWarehousesBody = z.object({ warehouses: warehouseAccess.nullish(), defaultWarehouseId: num })
+export const resetPasswordBody = z.object({ newPassword: z.string().max(100) })
