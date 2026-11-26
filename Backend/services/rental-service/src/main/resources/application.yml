@@ -36,3 +36,18 @@ microinvent:
     url-template: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/rental_%s?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
+  internal:
+    # Bắt buộc đặt INTERNAL_API_KEY; thiếu thì service không khởi động.
+    api-key: ${INTERNAL_API_KEY}
+  clients:
+    # Để trống = tìm qua Eureka (lb://<service>); đặt URL khi chạy không có Eureka.
+    inventory-url: ${INVENTORY_URL:}
+    catalog-url: ${CATALOG_URL:}
+  outbox:
+    # rental.created / rental.returned ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true
+  rental:
+    # Quá hạn từ số ngày này trở lên mới tính phạt (RENT_PENALTY_GRACE_DAYS của system_settings).
+    penalty-grace-days: ${RENT_PENALTY_GRACE_DAYS:10}
+    # Cảnh báo sắp hết hạn: còn <= số ngày này.
+    due-soon-days: ${RENT_DUE_SOON_DAYS:7}
