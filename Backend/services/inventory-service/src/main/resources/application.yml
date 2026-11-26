@@ -44,3 +44,14 @@ microinvent:
   internal:
     # Bắt buộc đặt INTERNAL_API_KEY; thiếu thì service không khởi động.
     api-key: ${INTERNAL_API_KEY}
+  clients:
+    # Để trống = tìm qua Eureka (lb://catalog-service); đặt URL khi chạy không có Eureka.
+    catalog-url: ${CATALOG_URL:}
+  outbox:
+    # transfer.* ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true
+  transfer:
+    # Phiếu chuyển có giá trị (giá vốn) dưới ngưỡng thì bỏ qua duyệt; 0 = luôn phải duyệt.
+    # Khớp TRANSFER_APPROVAL_THRESHOLD / TRANSFER_OVERDUE_DAYS của system_settings (identity-service).
+    approval-threshold: ${TRANSFER_APPROVAL_THRESHOLD:0}
+    overdue-days: ${TRANSFER_OVERDUE_DAYS:3}
