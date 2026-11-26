@@ -1,0 +1,609 @@
+# rental-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 26/11/2026.
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
+# Hiện có: cho thuê / cho mượn /api/v1/rentals (T41 – Quân). Lập phiếu = xuất hàng ngay; trả hàng một phần,
+# tại kho bất kỳ; phạt khi quá hạn ≥ 10 ngày (RENT_PENALTY_GRACE_DAYS), trừ vào cọc còn lại.
+openapi: 3.1.0
+info:
+  title: MicroInvent – rental-service
+  version: v1
+servers:
+- url: http://localhost:8080
+  description: api-gateway
+security:
+- bearerAuth: []
+paths:
+  /api/v1/rentals/{id}:
+    get:
+      tags:
+      - Thuê / mượn
+      summary: Chi tiết phiếu + dòng hàng + lịch sử trả
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseRentalResponse"
+    put:
+      tags:
+      - Thuê / mượn
+      summary: "Sửa / gia hạn: hạn trả, tiền cọc, ghi chú (phiếu còn mở)"
+      operationId: update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RentalUpdateRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseRentalResponse"
+  /api/v1/rentals:
+    get:
+      tags:
+      - Thuê / mượn
+      summary: "Danh sách phiếu thuê / mượn (lọc loại, trạng thái, kho, khách, quá\
+        \ hạn, ngày tạo)"
+      operationId: list
+      parameters:
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - RENT
+          - LOAN
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - PARTIAL_RETURNED
+          - RETURNED
+          - OVERDUE
+          - CANCELLED
+      - name: warehouseId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: customerId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: overdue
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponsePageResponseRentalResponse"
+    post:
+      tags:
+      - Thuê / mượn
+      summary: Lập phiếu thuê / mượn – xuất hàng ngay (trừ tồn khả dụng kho xuất);
+        PCT- / PCM-
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RentalRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseRentalResponse"
+  /api/v1/rentals/{id}/returns:
+    post:
+      tags:
+      - Thuê / mượn
+      summary: "Trả hàng (một phần, tại kho bất kỳ – 8.5#7); quá hạn ≥ 10 ngày tí\
+        nh phạt, trừ cọc; PTH-"
+      operationId: returnItems
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RentalReturnRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseRentalResponse"
+  /api/v1/rentals/{id}/cancel:
+    post:
+      tags:
+      - Thuê / mượn
+      summary: Hủy phiếu chưa trả lần nào – nhận lại toàn bộ hàng về kho xuất
+      operationId: cancel
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseRentalResponse"
+  /health:
+    get:
+      tags:
+      - health-controller
+      operationId: health
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMapStringObject"
+  /api/v1/rentals/due-soon:
+    get:
+      tags:
+      - Thuê / mượn
+      summary: "Phiếu sắp hết hạn (còn ≤ days ngày, mặc định 7) hoặc đã quá hạn –\
+        \ sắp theo hạn trả"
+      operationId: dueSoon
+      parameters:
+      - name: days
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: warehouseId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponsePageResponseRentalResponse"
+components:
+  schemas:
+    RentalUpdateRequest:
+      type: object
+      properties:
+        dueDate:
+          type: string
+          format: date
+        depositAmount:
+          type: number
+          minimum: 0
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+    ApiError:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details: {}
+    ApiResponseRentalResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/RentalResponse"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    RentalItemView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        productId:
+          type: integer
+          format: int32
+        productSnapshot:
+          type: object
+          additionalProperties: {}
+        qty:
+          type: integer
+          format: int32
+        returnedQty:
+          type: integer
+          format: int32
+        remainingQty:
+          type: integer
+          format: int32
+        dailyRate:
+          type: number
+        unitCost:
+          type: number
+        serials:
+          type: array
+          items:
+            type: string
+        returnedSerials:
+          type: array
+          items:
+            type: string
+    RentalResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        rentalType:
+          type: string
+          enum:
+          - RENT
+          - LOAN
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        customerSnapshot:
+          type: object
+          additionalProperties: {}
+        startDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - PARTIAL_RETURNED
+          - RETURNED
+          - OVERDUE
+          - CANCELLED
+        overdue:
+          type: boolean
+        overdueDays:
+          type: integer
+          format: int64
+        depositAmount:
+          type: number
+        depositDeducted:
+          type: number
+        depositRemaining:
+          type: number
+        totalRent:
+          type: number
+        penaltyAmount:
+          type: number
+        paidAmount:
+          type: number
+        paymentStatus:
+          type: string
+          enum:
+          - UNPAID
+          - PARTIAL
+          - PAID
+        note:
+          type: string
+        createdBy:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RentalItemView"
+        returns:
+          type: array
+          items:
+            $ref: "#/components/schemas/RentalReturnView"
+    RentalReturnLineView:
+      type: object
+      properties:
+        rentalItemId:
+          type: integer
+          format: int64
+        qty:
+          type: integer
+          format: int32
+        serials:
+          type: array
+          items:
+            type: string
+        condition:
+          type: string
+          enum:
+          - GOOD
+          - DAMAGED
+    RentalReturnView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        returnWarehouseId:
+          type: integer
+          format: int32
+        returnDate:
+          type: string
+          format: date
+        overdueDays:
+          type: integer
+          format: int32
+        penaltyAmount:
+          type: number
+        depositDeducted:
+          type: number
+        note:
+          type: string
+        receivedBy:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RentalReturnLineView"
+    RentalLine:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int32
+        qty:
+          type: integer
+          format: int32
+          minimum: 1
+        dailyRate:
+          type: number
+          minimum: 0
+        serials:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+      - productId
+      - qty
+    RentalRequest:
+      type: object
+      properties:
+        rentalType:
+          type: string
+          enum:
+          - RENT
+          - LOAN
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        startDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        depositAmount:
+          type: number
+          minimum: 0
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RentalLine"
+          maxItems: 200
+          minItems: 0
+      required:
+      - customerId
+      - dueDate
+      - items
+      - rentalType
+      - warehouseId
+    RentalReturnRequest:
+      type: object
+      properties:
+        returnWarehouseId:
+          type: integer
+          format: int32
+        returnDate:
+          type: string
+          format: date
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReturnLine"
+          minItems: 1
+      required:
+      - items
+      - returnWarehouseId
+    ReturnLine:
+      type: object
+      properties:
+        rentalItemId:
+          type: integer
+          format: int64
+        qty:
+          type: integer
+          format: int32
+          minimum: 1
+        serials:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        condition:
+          type: string
+          enum:
+          - GOOD
+          - DAMAGED
+      required:
+      - qty
+      - rentalItemId
+    ApiResponseMapStringObject:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          additionalProperties: {}
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    ApiResponsePageResponseRentalResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/PageResponseRentalResponse"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    PageResponseRentalResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/RentalResponse"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
