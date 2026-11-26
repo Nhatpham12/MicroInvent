@@ -47,3 +47,16 @@ microinvent:
   outbox:
     # export.exported... ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
     enabled: true
+  sales-return:
+    # Bảng phí đổi / trả theo số ngày kể từ ngày xuất (SRS 3.8). TẠM THỜI – chờ bảng chính thức của SRS.
+    # Mỗi loại: các mức {max-days, rate (% trên giá trị hàng trả gồm VAT)}; quá mức cuối = không nhận đổi / trả (409).
+    policy:
+      RETURN:
+        - { max-days: 7, rate: 10 }
+        - { max-days: 30, rate: 20 }
+      EXCHANGE_HIGHER_EQUAL:
+        - { max-days: 7, rate: 0 }
+        - { max-days: 30, rate: 5 }
+      EXCHANGE_LOWER:
+        - { max-days: 7, rate: 5 }
+        - { max-days: 30, rate: 10 }

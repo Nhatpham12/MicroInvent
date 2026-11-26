@@ -1,6 +1,7 @@
 package com.microinvent.sales.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.cloud.openfeign.FeignClient;
@@ -55,5 +56,16 @@ public interface InventoryClient {
     }
 
     record ReleaseRequest(String refType, Integer refId) {
+    }
+
+    /** Nhận lại hàng khách trả tại kho bất kỳ (refType SALES_RETURN, sourceRefId = phiếu xuất gốc). */
+    @PostMapping("/internal/stock/return-in")
+    JsonNode returnIn(@RequestHeader("Idempotency-Key") String key, @RequestBody ReturnInRequest req);
+
+    record ReturnInRequest(String refType, Integer warehouseId, Integer originWarehouseId, Integer sourceRefId,
+            Integer refId, Integer userId, List<ReturnLine> lines) {
+    }
+
+    record ReturnLine(Integer productId, int qty, List<String> serials, String condition, BigDecimal unitCost) {
     }
 }
