@@ -2,8 +2,10 @@ package com.microinvent.procurement.repository;
 
 import com.microinvent.procurement.domain.GoodsReceipt;
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -42,4 +44,21 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, Inte
 
     @Query(value = "SELECT last_no FROM doc_sequences WHERE prefix = :prefix AND year = :year", nativeQuery = true)
     int currentSequence(String prefix, int year);
+
+    /** Phiếu nhập NCC đã xác nhận, có giá trị – nguồn công nợ phải trả (sales-service tự cộng tiền đã trả). */
+    @Query("""
+            SELECT r FROM GoodsReceipt r
+            WHERE r.status = com.microinvent.procurement.domain.GoodsReceipt.Status.CONFIRMED
+              AND r.sourceType = com.microinvent.procurement.domain.GoodsReceipt.SourceType.SUPPLIER
+              AND r.totalAmount > 0
+              AND (:supplierId IS NULL OR r.supplierId = :supplierId)
+              AND (:warehouseId IS NULL OR r.warehouseId = :warehouseId)
+            ORDER BY r.receiptDate, r.id
+            """)
+    List<GoodsReceipt> findPayables(Integer supplierId, Integer warehouseId);
+
+    /** Chỉ ghi 2 cột thanh toán – không ghi lại cả dòng phiếu (các cột khác do phần phiếu nhập quản lý). */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE GoodsReceipt r SET r.paidAmount = :paidAmount, r.paymentStatus = :paymentStatus WHERE r.id = :id")
+    int updatePayment(Integer id, BigDecimal paidAmount, GoodsReceipt.PaymentStatus paymentStatus);
 }

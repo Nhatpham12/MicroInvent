@@ -9,6 +9,11 @@ import com.microinvent.identity.repository.UserRepository;
 import com.microinvent.identity.web.dto.MeResponse;
 import com.microinvent.identity.web.dto.UserScopeResponse;
 import com.microinvent.identity.web.dto.WarehouseAccess;
+import com.microinvent.identity.web.dto.WarehouseRecipientResponse;
+import java.util.Collection;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.Comparator;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -55,5 +60,31 @@ public class UserScopeService {
                 .sorted(Comparator.comparing(UserWarehouse::getWarehouseId))
                 .map(w -> new WarehouseAccess(w.getWarehouseId(), w.isCanWrite()))
                 .toList();
+    }
+
+    /**
+     * Người nhận cảnh báo của kho (SRS 3.9): user đang hoạt động được gán kho + user có vai trò xem mọi kho.
+     * roles rỗng/null = mọi vai trò; mã vai trò không phân biệt hoa thường.
+     */
+    public List<WarehouseRecipientResponse> recipientsOfWarehouse(Integer warehouseId, Collection<String> roles) {
+        if (warehouseId == null || warehouseId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Mã kho không hợp lệ");
+        }
+        Set<String> codes = roles == null ? Set.of() : roles.stream()
+                .filter(r -> r != null && !r.isBlank())
+                .map(r -> r.trim().toUpperCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        boolean anyRole = codes.isEmpty();
+        return users.findRecipientsOfWarehouse(warehouseId, anyRole, anyRole ? Set.of("_") : codes).stream()
+                .map(u -> toRecipient(u, warehouseId))
+                .toList();
+    }
+
+    static WarehouseRecipientResponse toRecipient(User u, Integer warehouseId) {
+        boolean all = u.getRole().isAllWarehouses();
+        boolean canWrite = all || u.getWarehouses().stream()
+                .anyMatch(w -> warehouseId.equals(w.getWarehouseId()) && w.isCanWrite());
+        return new WarehouseRecipientResponse(u.getId(), u.getUsername(), u.getFullName(), u.getEmail(),
+                u.getRole().getCode(), all, canWrite);
     }
 }

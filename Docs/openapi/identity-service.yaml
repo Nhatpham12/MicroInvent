@@ -1,4 +1,4 @@
-# identity-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 20/11/2026.
+# identity-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 28/11/2026.
 # Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
 openapi: 3.1.0
 info:
@@ -408,6 +408,33 @@ paths:
             '*/*':
               schema:
                 $ref: '#/components/schemas/ApiResponseUserScopeResponse'
+  /internal/users/by-warehouse/{warehouseId}:
+    get:
+      tags:
+      - Internal
+      summary: 'Người dùng của kho để gửi cảnh báo: được gán kho + vai trò xem mọi kho (?roles=MANAGER,STOREKEEPER)'
+      operationId: byWarehouse
+      parameters:
+      - name: warehouseId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      - name: roles
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListWarehouseRecipientResponse'
   /health:
     get:
       tags:
@@ -897,6 +924,36 @@ components:
         defaultWarehouseId:
           type: integer
           format: int32
+    ApiResponseListWarehouseRecipientResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/WarehouseRecipientResponse'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    WarehouseRecipientResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        username:
+          type: string
+        fullName:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+        allWarehouses:
+          type: boolean
+        canWrite:
+          type: boolean
     ApiResponseMapStringObject:
       type: object
       properties:

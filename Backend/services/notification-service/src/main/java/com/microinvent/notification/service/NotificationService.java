@@ -84,9 +84,14 @@ public class NotificationService {
 
     /** Tạo cảnh báo cho từng người nhận rồi đẩy realtime sau khi commit. */
     public int create(CreateNotificationRequest req) {
+        return create(req, req.userIds() == null ? List.of() : req.userIds());
+    }
+
+    /** Như trên với danh sách người nhận đã xác định (RecipientResolver); rỗng = không tạo gì. */
+    public int create(CreateNotificationRequest req, List<Integer> userIds) {
         String tenant = TenantContext.get() != null ? TenantContext.get() : defaultTenant;
         List<Notification> saved = new ArrayList<>();
-        for (Integer userId : new LinkedHashSet<>(req.userIds())) {
+        for (Integer userId : new LinkedHashSet<>(userIds)) {
             Notification n = new Notification();
             n.setUserId(userId);
             n.setWarehouseId(req.warehouseId());
@@ -96,6 +101,9 @@ public class NotificationService {
             n.setRefType(StringUtils.hasText(req.refType()) ? req.refType().trim() : null);
             n.setRefId(req.refId());
             saved.add(n);
+        }
+        if (saved.isEmpty()) {
+            return 0;
         }
         repository.saveAll(saved);
         Runnable push = () -> saved.forEach(n -> pusher.push(tenant, n.getUserId(), NotificationResponse.of(n)));
