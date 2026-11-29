@@ -30,6 +30,7 @@ import com.microinvent.procurement.web.dto.ReceiptRequest;
 import com.microinvent.procurement.web.dto.ReceiptResponse;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +40,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 class ReceiptServiceTest {
 
@@ -224,6 +227,50 @@ class ReceiptServiceTest {
         assertThat(ReceiptService.likePattern(" PNK_2026% ")).isEqualTo("%pnk!_2026!%%");
         assertThat(ReceiptService.likePattern("a!b")).isEqualTo("%a!!b%");
         assertThat(ReceiptService.likePattern(" ")).isNull();
+    }
+
+    @Test
+    void listRejectsDatesOutsideDbRange() {
+        Pageable page = PageRequest.of(0, 20);
+        for (LocalDate bad : List.of(LocalDate.of(9999, 12, 31), LocalDate.MAX, LocalDate.of(0, 1, 1), LocalDate.MIN)) {
+            assertThatThrownBy(() -> service.list(null, null, null, bad, null, null, page))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+            assertThatThrownBy(() -> service.list(null, null, null, null, bad, null, page))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    @Test
+    void listRejectsOffsetBeyondInt() {
+        Pageable page = PageRequest.of(Integer.MAX_VALUE, 100);
+        assertThatThrownBy(() -> service.list(null, null, null, null, null, null, page))
+                .extracting("code").isEqualTo(ErrorCode.BAD_REQUEST);
+    }
+
+    @Test
+    void createRejectsReceiptDateOutsideDbRange() {
+        for (LocalDateTime bad : List.of(LocalDateTime.of(10000, 1, 1, 0, 0), LocalDateTime.of(-5000, 1, 1, 0, 0))) {
+            assertThatThrownBy(() -> service.create(new ReceiptRequest(1, null, 3, null, bad, null, null, null, null,
+                    null, List.of(line(7, 1, "1", null))))).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    @Test
+    void paidReceiptCannotBeEditedOrCancelledUntilRefunded() {
+        GoodsReceipt confirmed = draft();
+        confirmed.setStatus(GoodsReceipt.Status.CONFIRMED);
+        confirmed.setPaidAmount(new BigDecimal("40"));
+        when(receipts.lock(7)).thenReturn(Optional.of(confirmed));
+
+        assertThatThrownBy(() -> service.cancel(7)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        assertThatThrownBy(() -> service.update(7, request(VatRate.NONE, line(7, 3, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        verifyNoInteractions(inventory);
+        assertThat(confirmed.getStatus()).isEqualTo(GoodsReceipt.Status.CONFIRMED);
+
+        confirmed.setPaidAmount(new BigDecimal("0.00")); // NCC đã hoàn hết tiền
+        service.cancel(7);
+        assertThat(confirmed.getStatus()).isEqualTo(GoodsReceipt.Status.CANCELLED);
     }
 
     @Test
