@@ -36,16 +36,16 @@ public class DebtController {
     public ApiResponse<PageResponse<CustomerDebtResponse>> customers(
             @RequestParam(required = false) Integer warehouseId, @RequestParam(required = false) Integer customerId,
             @RequestParam(required = false) String q, @RequestParam(defaultValue = "false") boolean overdueOnly,
-            @RequestParam(defaultValue = "" + DebtService.DEFAULT_OVERDUE_DAYS) @Min(1) @Max(3650) int overdueDays,
+            @RequestParam(required = false) @Min(1) @Max(3650) Integer overdueDays,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(service.customers(warehouseId, customerId, q, overdueOnly, overdueDays, page, size));
     }
 
-    @Operation(summary = "Phiếu bán nợ quá hạn (quá hạn ghi trên phiếu, hoặc ≥ overdueDays ngày kể từ ngày xuất)")
+    @Operation(summary = "Phiếu bán nợ quá hạn (quá hạn ghi trên phiếu, hoặc ≥ overdueDays ngày kể từ ngày xuất; bỏ trống = DEBT_OVERDUE_DAYS)")
     @GetMapping("/overdue")
     public ApiResponse<PageResponse<OverdueDebtResponse>> overdue(@RequestParam(required = false) Integer warehouseId,
             @RequestParam(required = false) Integer customerId,
-            @RequestParam(defaultValue = "" + DebtService.DEFAULT_OVERDUE_DAYS) @Min(1) @Max(3650) int overdueDays,
+            @RequestParam(required = false) @Min(1) @Max(3650) Integer overdueDays,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(service.overdue(warehouseId, customerId, overdueDays, page, size));
     }

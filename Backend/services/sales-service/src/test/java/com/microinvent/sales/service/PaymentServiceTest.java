@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -18,6 +19,7 @@ import com.microinvent.common.web.ApiResponse;
 import com.microinvent.sales.client.ProcurementClient;
 import com.microinvent.sales.domain.Payment;
 import com.microinvent.sales.repository.PaymentRepository;
+import com.microinvent.sales.repository.ReceiptPaymentSyncDao;
 import com.microinvent.sales.repository.SalesDocumentDao;
 import com.microinvent.sales.web.dto.PaymentRequest;
 import com.microinvent.sales.web.dto.PaymentResult;
@@ -32,6 +34,8 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.transaction.support.TransactionOperations;
 
 class PaymentServiceTest {
 
@@ -41,6 +45,8 @@ class PaymentServiceTest {
     private PaymentRepository payments;
     private SalesDocumentDao documents;
     private ProcurementClient procurement;
+    private ReceiptPaymentSyncDao receiptLocks;
+    private ReceiptPaymentSync receiptSync;
     private PaymentService service;
 
     @BeforeEach
@@ -48,7 +54,10 @@ class PaymentServiceTest {
         payments = mock(PaymentRepository.class);
         documents = mock(SalesDocumentDao.class);
         procurement = mock(ProcurementClient.class);
-        service = new PaymentService(payments, documents, procurement, CLOCK);
+        receiptLocks = mock(ReceiptPaymentSyncDao.class);
+        receiptSync = mock(ReceiptPaymentSync.class);
+        service = new PaymentService(payments, documents, procurement, receiptLocks, receiptSync,
+                TransactionOperations.withoutTransaction(), CLOCK);
         when(payments.saveAndFlush(any(Payment.class))).thenAnswer(inv -> {
             Payment p = inv.getArgument(0);
             p.setId(100L);
@@ -180,10 +189,101 @@ class PaymentServiceTest {
                 Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.BAD_REQUEST));
     }
 
+    @Test
+    void cancelledSlipAcceptsRefundOnly() {
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "CANCELLED", "150000", "0")));
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+
+        PaymentResult r = service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "150000",
+                Payment.Method.CASH));
+        assertThat(r.document().paymentStatus()).isEqualTo("UNPAID");
+        verify(documents).updateSlipPayment(10, new BigDecimal("0"), "UNPAID");
+    }
+
+    @Test
+    void cashRefundLimitedToCashPartAndDepositPartGoesBackToDeposit() {
+        // đã thu 100k, toàn bộ bằng trừ cọc (cọc 200k, đã trừ 100k)
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "100000", "100000")));
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "100000",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "100001",
+                Payment.Method.DEPOSIT_DEDUCT))).satisfies(t -> assertThat(code(t))
+                .isEqualTo(ErrorCode.VALIDATION_ERROR));
+
+        PaymentResult r = service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "100000",
+                Payment.Method.DEPOSIT_DEDUCT));
+        assertThat(r.document().paidAmount()).isEqualByComparingTo("0");
+        assertThat(r.document().depositRemaining()).isEqualByComparingTo("200000");
+    }
+
+    @Test
+    void paidAtMustBeAfterYear2000AndNotBeforeExportDate() {
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "0", "0")));
+        for (LocalDateTime bad : List.of(LocalDateTime.of(0, 1, 1, 0, 0), LocalDateTime.of(-5000, 1, 1, 0, 0),
+                LocalDateTime.of(2026, 10, 31, 23, 0))) {
+            PaymentRequest r = new PaymentRequest(Payment.RefType.EXPORT_SLIP, 10, Payment.Direction.IN,
+                    BigDecimal.TEN, Payment.Method.CASH, null, bad, null);
+            assertThatThrownBy(() -> service.create(r))
+                    .satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        }
+        verify(payments, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void sameBankRefTwiceOnSameSlipIsConflict() {
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "0", "0")));
+        when(payments.existsByRefTypeAndRefIdAndDirectionAndBankRefIgnoreCase(Payment.RefType.EXPORT_SLIP, 10,
+                Payment.Direction.IN, "VCB123")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "100000",
+                Payment.Method.BANK_TRANSFER))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+        verify(payments, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void idempotencyKeyReplaysInsteadOfWritingTwice() {
+        Payment done = new Payment();
+        done.setId(77L);
+        done.setRefType(Payment.RefType.EXPORT_SLIP);
+        done.setRefId(10);
+        done.setDirection(Payment.Direction.IN);
+        done.setMethod(Payment.Method.CASH);
+        done.setAmount(new BigDecimal("100000"));
+        when(payments.findByIdempotencyKey("k-1")).thenReturn(Optional.of(done));
+        when(documents.findSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "100000", "0")));
+
+        PaymentResult r = service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "100000",
+                Payment.Method.CASH), " k-1 ");
+
+        assertThat(r.payment().id()).isEqualTo(77L);
+        assertThat(r.document().paidAmount()).isEqualByComparingTo("100000");
+        verify(payments, never()).saveAndFlush(any());
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "200000",
+                Payment.Method.CASH), "k-1")).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void newPaymentStoresIdempotencyKey() {
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "0", "0")));
+        when(payments.findByIdempotencyKey("k-2")).thenReturn(Optional.empty());
+
+        service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "1", Payment.Method.CASH), "k-2");
+
+        verify(payments).saveAndFlush(org.mockito.ArgumentMatchers.argThat(p -> "k-2".equals(p.getIdempotencyKey())));
+    }
+
     // ------------------------------------------------------------------ phiếu nhập
 
     private static ProcurementClient.ReceiptInfo receipt(String status) {
-        return new ProcurementClient.ReceiptInfo(10, "PNK-2026-0010", 1, "SUPPLIER", 4, "NCC01", "Công ty A",
+        return receipt(status, "SUPPLIER");
+    }
+
+    private static ProcurementClient.ReceiptInfo receipt(String status, String sourceType) {
+        return new ProcurementClient.ReceiptInfo(10, "PNK-2026-0010", 1, sourceType, 4, "NCC01", "Công ty A",
                 status, LocalDateTime.of(2026, 11, 2, 8, 0), new BigDecimal("500000"), BigDecimal.ZERO, "UNPAID");
     }
 
@@ -197,20 +297,27 @@ class PaymentServiceTest {
     }
 
     @Test
-    void supplierPaymentCountsLedgerAndSyncsProcurement() {
+    void supplierPaymentLocksOnlyThisReceiptBumpsVersionThenSyncs() {
         when(procurement.info(10)).thenReturn(ApiResponse.ok(receipt("CONFIRMED")));
+        when(receiptLocks.lock(10)).thenReturn(3L);
         when(payments.findByRefTypeAndRefIdOrderByPaidAtAscIdAsc(Payment.RefType.RECEIPT, 10))
                 .thenReturn(List.of(paid(Payment.Direction.OUT, "300000"), paid(Payment.Direction.IN, "50000")));
 
         assertThatThrownBy(() -> service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "250001",
                 Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(receiptSync, never()).sync(any());
 
         PaymentResult r = service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "250000",
                 Payment.Method.CASH));
 
-        verify(documents, org.mockito.Mockito.times(2)).lockPaymentsOf("RECEIPT", 10);
         assertThat(r.document().paymentStatus()).isEqualTo("PAID");
-        verify(procurement).updatePaid(eq(10), eq(new ProcurementClient.PaidSummary(new BigDecimal("500000"))));
+        InOrder order = inOrder(procurement, receiptLocks, payments, receiptSync);
+        order.verify(procurement).info(10);
+        order.verify(receiptLocks).ensureRow(10);
+        order.verify(receiptLocks).lock(10);
+        order.verify(payments).saveAndFlush(any());
+        order.verify(receiptLocks).bumpVersion(10, 3L);
+        order.verify(receiptSync).sync(10);
     }
 
     @Test
@@ -223,26 +330,50 @@ class PaymentServiceTest {
                 Payment.Method.DEPOSIT_DEDUCT))).satisfies(t -> assertThat(code(t))
                 .isEqualTo(ErrorCode.VALIDATION_ERROR));
 
+        when(procurement.info(10)).thenReturn(ApiResponse.ok(receipt("CONFIRMED", "RETAIL_CUSTOMER")));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+
         login("SALES", true, Set.of());
         assertThatThrownBy(() -> service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "1",
                 Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.FORBIDDEN));
+        verify(payments, never()).saveAndFlush(any());
     }
 
     @Test
-    void procurementDownIs503AndSyncFailureDoesNotFailPayment() {
+    void cancelledReceiptAcceptsSupplierRefundOnly() {
+        when(procurement.info(10)).thenReturn(ApiResponse.ok(receipt("CANCELLED")));
+        when(payments.findByRefTypeAndRefIdOrderByPaidAtAscIdAsc(Payment.RefType.RECEIPT, 10))
+                .thenReturn(List.of(paid(Payment.Direction.OUT, "60000")));
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+
+        PaymentResult r = service.create(req(Payment.RefType.RECEIPT, Payment.Direction.IN, "60000",
+                Payment.Method.CASH));
+        assertThat(r.document().paidAmount()).isEqualByComparingTo("0");
+        verify(receiptSync).sync(10);
+    }
+
+    @Test
+    void procurementDownIs503() {
         when(procurement.info(10)).thenThrow(new IllegalStateException("refused"));
         assertThatThrownBy(() -> service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "1",
                 Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE));
-
-        org.mockito.Mockito.reset(procurement);
-        when(procurement.info(10)).thenReturn(ApiResponse.ok(receipt("CONFIRMED")));
-        when(procurement.updatePaid(any(), any())).thenThrow(new IllegalStateException("refused"));
-        PaymentResult r = service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "100",
-                Payment.Method.CASH));
-        assertThat(r.payment().id()).isEqualTo(100L);
+        verify(receiptLocks, never()).ensureRow(any());
     }
 
     // ------------------------------------------------------------------ lịch sử
+
+    @Test
+    void listRejectsDatesOutsideDatetimeRange() {
+        for (java.time.LocalDate bad : List.of(java.time.LocalDate.of(9999, 12, 31), java.time.LocalDate.MAX,
+                java.time.LocalDate.of(1, 1, 1))) {
+            assertThatThrownBy(() -> service.list(null, null, null, null, null, bad,
+                    org.springframework.data.domain.Pageable.unpaged()))
+                    .satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        }
+    }
 
     @Test
     void listForSingleWarehouseUserNeedsOwnSlip() {

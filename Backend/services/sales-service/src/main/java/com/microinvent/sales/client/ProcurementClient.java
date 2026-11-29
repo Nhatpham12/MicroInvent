@@ -34,6 +34,7 @@ public interface ProcurementClient {
             BigDecimal totalAmount, BigDecimal paidAmount, String paymentStatus) {
     }
 
-    record PaidSummary(BigDecimal paidAmount) {
+    /** Tổng đã trả (tính từ sổ payments lúc gửi) + version tăng dần: procurement bỏ qua bản cũ đến muộn. */
+    record PaidSummary(BigDecimal paidAmount, long version) {
     }
 }

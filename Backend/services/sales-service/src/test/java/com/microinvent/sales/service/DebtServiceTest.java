@@ -48,6 +48,7 @@ class DebtServiceTest {
     private SalesDocumentDao documents;
     private PaymentRepository payments;
     private ProcurementClient procurement;
+    private SettingsProvider settings;
     private DebtService service;
 
     @BeforeEach
@@ -55,7 +56,9 @@ class DebtServiceTest {
         documents = mock(SalesDocumentDao.class);
         payments = mock(PaymentRepository.class);
         procurement = mock(ProcurementClient.class);
-        service = new DebtService(documents, payments, procurement, CLOCK);
+        settings = mock(SettingsProvider.class);
+        when(settings.debtOverdueDays()).thenReturn(30);
+        service = new DebtService(documents, payments, procurement, settings, CLOCK);
         UserContextHolder.set(new UserContext(1L, "kt", Set.of("ACCOUNTANT"), Set.of(), true, null));
     }
 
@@ -68,7 +71,7 @@ class DebtServiceTest {
         return MAPPER.valueToTree(Map.of("code", code, "name", name, "phone", "0909"));
     }
 
-    private static SalesDocumentDao.SlipRow slip(int id, int customerId, String name, LocalDate exported,
+    private static SalesDocumentDao.SlipRow slip(int id, Integer customerId, String name, LocalDate exported,
             LocalDate due, String total, String paid, String deposit) {
         return new SalesDocumentDao.SlipRow(id, "PXK-" + id, "SALE", 1, customerId, customer("KH" + customerId, name),
                 "EXPORTED", exported.atTime(10, 0), new BigDecimal(total), new BigDecimal(deposit),
@@ -128,6 +131,39 @@ class DebtServiceTest {
         verify(documents).unpaidSaleSlips(eq(List.of(3)), isNull(), isNull());
         assertThatThrownBy(() -> service.overdue(9, null, 30, 0, 20))
                 .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(ErrorCode.WAREHOUSE_FORBIDDEN);
+    }
+
+    @Test
+    void defaultOverdueDaysComesFromSetting() {
+        when(settings.debtOverdueDays()).thenReturn(45);
+        when(documents.unpaidSaleSlips(isNull(), isNull(), isNull())).thenReturn(List.of(
+                slip(1, 1, "An", LocalDate.of(2026, 10, 29), null, "100", "0", "0"),     // 30 ngày < 45
+                slip(2, 1, "An", LocalDate.of(2026, 10, 14), null, "100", "0", "0")));   // 45 ngày → quá hạn
+
+        assertThat(service.overdue(null, null, null, 0, 20).content())
+                .extracting(OverdueDebtResponse::slipId).containsExactly(2);
+        assertThat(service.customers(null, null, null, true, null, 0, 20).content().get(0).overdueSlipCount())
+                .isEqualTo(1);
+        // tham số overdueDays của request vẫn ưu tiên hơn cấu hình
+        assertThat(service.overdue(null, null, 30, 0, 20).content()).hasSize(2);
+    }
+
+    @Test
+    void retailSlipsWithoutCustomerAreGroupedAsKhachLe() {
+        when(documents.unpaidSaleSlips(isNull(), isNull(), isNull())).thenReturn(List.of(
+                slip(1, null, "Người qua đường", LocalDate.of(2026, 10, 1), null, "500", "0", "0"),
+                slip(2, null, "Người khác", LocalDate.of(2026, 11, 27), null, "300", "0", "0"),
+                slip(3, 2, "Bình", LocalDate.of(2026, 11, 20), null, "100", "0", "0")));
+
+        List<CustomerDebtResponse> rows = service.customers(null, null, null, false, 30, 0, 20).content();
+
+        assertThat(rows).hasSize(2);
+        CustomerDebtResponse retail = rows.get(0);
+        assertThat(retail.customerId()).isNull();
+        assertThat(retail.customerName()).isEqualTo(DebtService.RETAIL_NAME);
+        assertThat(retail.outstanding()).isEqualByComparingTo("800");
+        assertThat(service.overdue(null, null, 30, 0, 20).content())
+                .extracting(OverdueDebtResponse::slipId).containsExactly(1);
     }
 
     @Test

@@ -39,10 +39,10 @@ public class InternalReceiptController {
         return ApiResponse.ok(service.payables(supplierId, warehouseId));
     }
 
-    @Operation(summary = "Đồng bộ tổng tiền đã trả NCC (giá trị tuyệt đối) → paid_amount, payment_status")
+    @Operation(summary = "Đồng bộ tổng tiền đã trả NCC (giá trị tuyệt đối + version) → paid_amount, payment_status")
     @PutMapping("/{id}/payment-summary")
     public ApiResponse<ReceiptPaymentInfo> updatePaid(@PathVariable Integer id,
             @Valid @RequestBody PaymentSummaryRequest req) {
-        return ApiResponse.ok(service.updatePaid(id, req.paidAmount()));
+        return ApiResponse.ok(service.updatePaid(id, req.paidAmount(), req.version()));
     }
 }

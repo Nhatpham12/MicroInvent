@@ -20,12 +20,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Thanh toán (SRS 3.7.4) – sheet API Nhật #59, #60. */
+/** Thanh toán (SRS 3.7.4) – sheet API Nhật #59 (kể cả SALES thu tiền phiếu bán), #60 (ACCOUNTANT, MANAGER, ADMIN). */
 @Tag(name = "Thanh toán")
 @RestController
 @RequestMapping("/api/v1/payments")
@@ -40,17 +41,19 @@ public class PaymentController {
         this.service = service;
     }
 
-    @Operation(summary = "Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập")
+    @Operation(summary = "Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập. "
+            + "Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lại thanh toán đã ghi, không ghi lần 2")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @RequireRoles({"ADMIN", "ACCOUNTANT", "MANAGER", "SALES"})
-    public ApiResponse<PaymentResult> create(@Valid @RequestBody PaymentRequest req) {
-        return ApiResponse.ok(service.create(req));
+    public ApiResponse<PaymentResult> create(@Valid @RequestBody PaymentRequest req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return ApiResponse.ok(service.create(req, idempotencyKey));
     }
 
     @Operation(summary = "Lịch sử thanh toán (?refType&refId, chiều, hình thức, khoảng ngày)")
     @GetMapping
-    @RequireRoles({"ADMIN", "ACCOUNTANT", "MANAGER", "SALES"})
+    @RequireRoles({"ADMIN", "ACCOUNTANT", "MANAGER"})
     public ApiResponse<PageResponse<PaymentResponse>> list(@RequestParam(required = false) Payment.RefType refType,
             @RequestParam(required = false) Integer refId,
             @RequestParam(required = false) Payment.Direction direction,

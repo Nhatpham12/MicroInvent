@@ -14,20 +14,23 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
  * Tra cứu bảo hành (SRS 2.3.12, API #55) – mọi vai trò, không giới hạn kho (khách mang hàng tới bất kỳ kho nào).
  * Hạn bảo hành lấy từ dòng phiếu bán lúc xuất kho (warranty_until = ngày xuất + số tháng bảo hành).
+ * Không mở transaction: đọc DB từng câu, gọi inventory (Feign) không giữ kết nối DB.
  */
 @Service
-@Transactional(readOnly = true)
 public class WarrantyService {
+
+    /** Ký tự không dùng được trong serial: phá đường dẫn khi tra inventory (/stocks/serials/{serial}). */
+    private static final Pattern BAD_SERIAL = Pattern.compile("[\\\\/;%?#\\s]");
 
     private static final Logger log = LoggerFactory.getLogger(WarrantyService.class);
     static final int PRODUCT_LIMIT = 50;
@@ -57,6 +60,10 @@ public class WarrantyService {
         LocalDate today = LocalDate.now(clock);
         if (bySerial) {
             String s = serial.trim();
+            if (s.length() > 100 || BAD_SERIAL.matcher(s).find()) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                        Map.of("serial", "Serial tối đa 100 ký tự, không chứa khoảng trắng và các ký tự \\ / ; % ? #"));
+            }
             List<WarrantyLookupResponse.Sale> sales = toSales(documents.soldLinesBySerial(s), today, s);
             return new WarrantyLookupResponse(s, null, today, sales, currentLocation(s));
         }

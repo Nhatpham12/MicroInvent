@@ -35,14 +35,20 @@ public class ReceiptPaymentService {
         return receipts.findPayables(supplierId, warehouseId).stream().map(ReceiptPaymentInfo::of).toList();
     }
 
-    public ReceiptPaymentInfo updatePaid(Integer id, BigDecimal paidAmount) {
+    /**
+     * Ghi tổng đã trả NCC (giá trị tuyệt đối tính từ sổ payments của sales) kèm version tăng dần. Gửi lại cùng
+     * version / version cũ hơn thì bỏ qua và trả số hiện tại. Phiếu đã hủy vẫn nhận để ghi NCC hoàn tiền.
+     */
+    public ReceiptPaymentInfo updatePaid(Integer id, BigDecimal paidAmount, long version) {
         GoodsReceipt r = receipts.lock(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu nhập"));
-        if (r.getStatus() != GoodsReceipt.Status.CONFIRMED) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Chỉ ghi thanh toán cho phiếu nhập đã xác nhận");
+        if (r.getStatus() != GoodsReceipt.Status.CONFIRMED && r.getStatus() != GoodsReceipt.Status.CANCELLED) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Chỉ ghi thanh toán cho phiếu nhập đã xác nhận / đã hủy");
         }
         GoodsReceipt.PaymentStatus status = statusOf(r.getTotalAmount(), paidAmount);
-        receipts.updatePayment(id, paidAmount, status);
+        if (receipts.updatePaymentIfNewer(id, paidAmount, status.name(), version) == 0) {
+            return ReceiptPaymentInfo.of(r);
+        }
         return ReceiptPaymentInfo.of(r, paidAmount, status);
     }
 

@@ -61,6 +61,10 @@ public class Payment {
     @Column(length = 255)
     private String note;
 
+    /** Header Idempotency-Key của request ghi thanh toán (gửi lại cùng key không ghi lần 2). */
+    @Column(name = "idempotency_key", length = 100, unique = true)
+    private String idempotencyKey;
+
     @Column(name = "created_by", nullable = false)
     private Integer createdBy;
 

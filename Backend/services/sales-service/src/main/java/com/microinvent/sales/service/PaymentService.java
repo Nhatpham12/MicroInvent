@@ -6,8 +6,10 @@ import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.PageResponse;
 import com.microinvent.sales.client.ProcurementClient;
+import com.microinvent.sales.config.SalesTime;
 import com.microinvent.sales.domain.Payment;
 import com.microinvent.sales.repository.PaymentRepository;
+import com.microinvent.sales.repository.ReceiptPaymentSyncDao;
 import com.microinvent.sales.repository.SalesDocumentDao;
 import com.microinvent.sales.web.dto.PaymentRequest;
 import com.microinvent.sales.web.dto.PaymentResponse;
@@ -17,62 +19,96 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.Pageable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 /**
- * Thanh toán (SRS 3.7.4, T34 – API #59, #60). Bảng payments là sổ thu/chi; số đã thu của phiếu bán ghi lại vào
- * export_slips.paid_amount trong cùng transaction (khóa dòng phiếu), số đã trả NCC đồng bộ sang procurement sau
- * commit. Thuê/mượn và đổi trả nối vào đây khi có phần đó (W7).
+ * Thanh toán (SRS 3.7.4, T34 – API #59, #60). Bảng payments là sổ thu/chi.
+ * <ul>
+ * <li>Phiếu bán: khóa dòng export_slips, ghi sổ và cập nhật paid_amount / payment_status trong một transaction.</li>
+ * <li>Phiếu nhập (trả NCC): đọc phiếu ở procurement trước (ngoài transaction), khóa dòng receipt_payment_sync của
+ * đúng phiếu đó, ghi sổ + tăng version; sau commit {@link ReceiptPaymentSync} gửi tổng sang procurement, lỗi thì
+ * job gửi lại.</li>
+ * <li>Header Idempotency-Key: gửi lại cùng key trả lại thanh toán đã ghi; cùng mã giao dịch ngân hàng (bankRef)
+ * không ghi 2 lần cho một chứng từ.</li>
+ * </ul>
+ * Thuê/mượn và đổi trả nối vào đây khi có phần đó (W7).
  */
 @Service
-@Transactional
 public class PaymentService {
-
-    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
     /** Vai trò được chi tiền trả NCC (nhân viên bán chỉ thu tiền phiếu bán). */
     static final Set<String> RECEIPT_ROLES = Set.of("ADMIN", "MANAGER", "ACCOUNTANT");
 
+    /** paidAt / bộ lọc ngày không được trước năm này (DATETIME của MySQL từ năm 1000; dữ liệu thật từ 2000). */
+    static final int MIN_YEAR = 2000;
+
     private final PaymentRepository payments;
     private final SalesDocumentDao documents;
     private final ProcurementClient procurement;
+    private final ReceiptPaymentSyncDao receiptLocks;
+    private final ReceiptPaymentSync receiptSync;
+    private final TransactionOperations tx;
     private final Clock clock;
 
     @Autowired
-    public PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement) {
-        this(payments, documents, procurement, Clock.systemDefaultZone());
+    public PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement,
+            ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, PlatformTransactionManager txManager) {
+        this(payments, documents, procurement, receiptLocks, receiptSync, new TransactionTemplate(txManager),
+                Clock.system(SalesTime.ZONE));
     }
 
     PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement,
+            ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, TransactionOperations tx,
             Clock clock) {
         this.payments = payments;
         this.documents = documents;
         this.procurement = procurement;
+        this.receiptLocks = receiptLocks;
+        this.receiptSync = receiptSync;
+        this.tx = tx;
         this.clock = clock;
     }
 
     public PaymentResult create(PaymentRequest req) {
+        return create(req, null);
+    }
+
+    public PaymentResult create(PaymentRequest req, String idempotencyKey) {
+        String key = StringUtils.hasText(idempotencyKey) ? idempotencyKey.trim() : null;
+        if (key != null && key.length() > 100) {
+            throw invalid("Idempotency-Key", "Tối đa 100 ký tự");
+        }
+        if (key != null) {
+            Optional<Payment> done = payments.findByIdempotencyKey(key);
+            if (done.isPresent()) {
+                return replay(done.get(), req);
+            }
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime paidAt = req.paidAt() == null ? now : req.paidAt();
         if (paidAt.isAfter(now.plusMinutes(5))) {
             throw invalid("paidAt", "Ngày thanh toán không được ở tương lai");
         }
+        if (paidAt.getYear() < MIN_YEAR) {
+            throw invalid("paidAt", "Ngày thanh toán không hợp lệ (từ năm " + MIN_YEAR + ")");
+        }
         if (req.method() == Payment.Method.BANK_TRANSFER && !StringUtils.hasText(req.bankRef())) {
             throw invalid("bankRef", "Chuyển khoản cần mã giao dịch ngân hàng");
         }
         return switch (req.refType()) {
-            case EXPORT_SLIP -> payExportSlip(req, paidAt);
-            case RECEIPT -> payReceipt(req, paidAt);
+            case EXPORT_SLIP -> tx.execute(st -> payExportSlip(req, paidAt, key));
+            case RECEIPT -> payReceipt(req, paidAt, key);
             case RENTAL, SALES_RETURN -> throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "Chưa hỗ trợ thanh toán cho " + req.refType() + " (làm cùng phần thuê/mượn, đổi trả)");
         };
@@ -80,49 +116,65 @@ public class PaymentService {
 
     // ------------------------------------------------------------------ phiếu bán
 
-    private PaymentResult payExportSlip(PaymentRequest req, LocalDateTime paidAt) {
+    private PaymentResult payExportSlip(PaymentRequest req, LocalDateTime paidAt, String key) {
         SalesDocumentDao.SlipRow slip = documents.lockSlip(req.refId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu xuất"));
         checkAccess(slip.warehouseId());
         if (!"SALE".equals(slip.exportType())) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chỉ ghi thanh toán cho phiếu xuất bán");
         }
-        if (!"CONFIRMED".equals(slip.status()) && !"EXPORTED".equals(slip.status())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Phiếu xuất chưa xác nhận hoặc đã hủy, chưa thu tiền được");
+        boolean open = "CONFIRMED".equals(slip.status()) || "EXPORTED".equals(slip.status());
+        boolean refund = req.direction() == Payment.Direction.OUT;
+        if (!open && !(refund && "CANCELLED".equals(slip.status()))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "CANCELLED".equals(slip.status())
+                    ? "Phiếu xuất đã hủy: chỉ ghi được hoàn tiền cho khách"
+                    : "Phiếu xuất chưa xác nhận, chưa thu tiền được");
         }
+        if (slip.exportDate() != null && paidAt.toLocalDate().isBefore(slip.exportDate().toLocalDate())) {
+            throw invalid("paidAt", "Ngày thanh toán không được trước ngày xuất ("
+                    + slip.exportDate().toLocalDate() + ")");
+        }
+        checkBankRef(req);
         BigDecimal amount = req.amount();
-        BigDecimal outstanding = slip.outstanding();
-        if (req.direction() == Payment.Direction.IN) {
-            if (amount.compareTo(outstanding) > 0) {
-                throw invalid("amount", "Số tiền vượt số còn phải thu (" + outstanding.toPlainString() + ")");
+        boolean deposit = req.method() == Payment.Method.DEPOSIT_DEDUCT;
+        if (!refund) {
+            if (amount.compareTo(slip.outstanding()) > 0) {
+                throw invalid("amount", "Số tiền vượt số còn phải thu (" + slip.outstanding().toPlainString() + ")");
             }
-            if (req.method() == Payment.Method.DEPOSIT_DEDUCT && amount.compareTo(slip.depositRemaining()) > 0) {
+            if (deposit && amount.compareTo(slip.depositRemaining()) > 0) {
                 throw invalid("amount", "Số tiền vượt tiền cọc còn lại (" + slip.depositRemaining().toPlainString()
                         + ")");
             }
-        } else {
-            if (req.method() == Payment.Method.DEPOSIT_DEDUCT) {
-                throw invalid("method", "Hoàn tiền chỉ bằng tiền mặt hoặc chuyển khoản");
-            }
-            if (amount.compareTo(slip.paidAmount()) > 0) {
-                throw invalid("amount", "Số tiền hoàn vượt số khách đã trả (" + slip.paidAmount().toPlainString()
+        } else if (deposit) {
+            // Trả lại vào cọc (đảo một lần trừ cọc): cọc còn lại tăng lên, không trả tiền mặt cho khách.
+            if (amount.compareTo(slip.depositUsed()) > 0) {
+                throw invalid("amount", "Số tiền trả lại cọc vượt số cọc đã trừ (" + slip.depositUsed().toPlainString()
                         + ")");
             }
+        } else if (amount.compareTo(slip.cashPaid()) > 0) {
+            throw invalid("amount", "Số tiền hoàn vượt số khách đã trả bằng tiền mặt / chuyển khoản ("
+                    + slip.cashPaid().toPlainString() + "); phần trừ cọc thì trả lại vào cọc (method DEPOSIT_DEDUCT)");
         }
-        Payment p = payments.saveAndFlush(newPayment(req, paidAt));
+        Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
         BigDecimal paid = slip.paidAmount().add(p.signedFor(Payment.Direction.IN));
         String status = paymentStatus(slip.totalAmount(), paid);
         documents.updateSlipPayment(slip.id(), paid, status);
-        BigDecimal depositUsed = req.method() == Payment.Method.DEPOSIT_DEDUCT ? amount : BigDecimal.ZERO;
-        BigDecimal depositRemaining = slip.depositRemaining().subtract(depositUsed).max(BigDecimal.ZERO);
-        return new PaymentResult(PaymentResponse.of(p), new PaymentResult.Document(Payment.RefType.EXPORT_SLIP,
-                slip.id(), slip.code(), slip.warehouseId(), slip.totalAmount(), paid,
-                slip.totalAmount().subtract(paid).max(BigDecimal.ZERO), status, depositRemaining));
+        BigDecimal depositUsed = deposit ? slip.depositUsed().add(p.signedFor(Payment.Direction.IN))
+                : slip.depositUsed();
+        BigDecimal depositRemaining = slip.depositAmount().subtract(depositUsed).max(BigDecimal.ZERO);
+        return new PaymentResult(PaymentResponse.of(p), slipDocument(slip, paid, status, depositRemaining));
+    }
+
+    private static PaymentResult.Document slipDocument(SalesDocumentDao.SlipRow slip, BigDecimal paid, String status,
+            BigDecimal depositRemaining) {
+        return new PaymentResult.Document(Payment.RefType.EXPORT_SLIP, slip.id(), slip.code(), slip.warehouseId(),
+                slip.totalAmount(), paid, slip.totalAmount().subtract(paid).max(BigDecimal.ZERO), status,
+                depositRemaining);
     }
 
     // ------------------------------------------------------------------ phiếu nhập (trả NCC)
 
-    private PaymentResult payReceipt(PaymentRequest req, LocalDateTime paidAt) {
+    private PaymentResult payReceipt(PaymentRequest req, LocalDateTime paidAt, String key) {
         UserContext user = UserContextHolder.get();
         if (RECEIPT_ROLES.stream().noneMatch(user::hasRole)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ kế toán / quản lý được chi tiền trả NCC");
@@ -130,74 +182,101 @@ public class PaymentService {
         if (req.method() == Payment.Method.DEPOSIT_DEDUCT) {
             throw invalid("method", "Phiếu nhập không có tiền cọc");
         }
+        // Gọi procurement trước, ngoài transaction: service đích chậm không giữ kết nối DB.
         ProcurementClient.ReceiptInfo receipt = downstream(() -> procurement.info(req.refId())).data();
         checkAccess(receipt.warehouseId());
-        if (!"CONFIRMED".equals(receipt.status())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Chỉ thanh toán cho phiếu nhập đã xác nhận");
+        if (!"SUPPLIER".equals(receipt.sourceType())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Phiếu nhập không phải nhập từ NCC, không có tiền phải trả");
         }
-        documents.lockPaymentsOf(Payment.RefType.RECEIPT.name(), receipt.id());
-        BigDecimal paidSoFar = paidToSupplier(receipt.id());
-        BigDecimal total = receipt.totalAmount();
-        if (req.direction() == Payment.Direction.OUT) {
-            BigDecimal outstanding = total.subtract(paidSoFar).max(BigDecimal.ZERO);
-            if (req.amount().compareTo(outstanding) > 0) {
-                throw invalid("amount", "Số tiền vượt số còn phải trả NCC (" + outstanding.toPlainString() + ")");
-            }
-        } else if (req.amount().compareTo(paidSoFar) > 0) {
-            throw invalid("amount", "Số tiền NCC hoàn vượt số đã trả (" + paidSoFar.toPlainString() + ")");
+        boolean supplierRefund = req.direction() == Payment.Direction.IN;
+        if (!"CONFIRMED".equals(receipt.status()) && !(supplierRefund && "CANCELLED".equals(receipt.status()))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "CANCELLED".equals(receipt.status())
+                    ? "Phiếu nhập đã hủy: chỉ ghi được NCC hoàn tiền"
+                    : "Chỉ thanh toán cho phiếu nhập đã xác nhận");
         }
-        Payment p = payments.saveAndFlush(newPayment(req, paidAt));
-        BigDecimal paid = paidSoFar.add(p.signedFor(Payment.Direction.OUT));
-        syncReceiptAfterCommit(receipt.id(), paid);
-        return new PaymentResult(PaymentResponse.of(p), new PaymentResult.Document(Payment.RefType.RECEIPT,
-                receipt.id(), receipt.code(), receipt.warehouseId(), total, paid,
-                total.subtract(paid).max(BigDecimal.ZERO), paymentStatus(total, paid), BigDecimal.ZERO));
-    }
-
-    /** Tổng đã trả NCC của phiếu nhập theo sổ payments (OUT cộng, IN trừ). */
-    BigDecimal paidToSupplier(Integer receiptId) {
-        return payments.findByRefTypeAndRefIdOrderByPaidAtAscIdAsc(Payment.RefType.RECEIPT, receiptId).stream()
-                .map(x -> x.signedFor(Payment.Direction.OUT))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    /**
-     * Ghi tổng đã trả sang phiếu nhập sau khi commit (giá trị tuyệt đối – gửi lại vẫn đúng). Lỗi chỉ ghi log: sổ
-     * payments vẫn đúng, lần thanh toán sau của phiếu sẽ đồng bộ lại.
-     */
-    private void syncReceiptAfterCommit(Integer receiptId, BigDecimal paid) {
-        Runnable sync = () -> {
-            try {
-                procurement.updatePaid(receiptId, new ProcurementClient.PaidSummary(paid));
-            } catch (RuntimeException ex) {
-                log.warn("Không đồng bộ được số đã trả của phiếu nhập {} sang procurement: {}", receiptId,
-                        ex.toString());
-            }
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    sync.run();
+        if (receipt.receiptDate() != null && paidAt.toLocalDate().isBefore(receipt.receiptDate().toLocalDate())) {
+            throw invalid("paidAt", "Ngày thanh toán không được trước ngày nhập ("
+                    + receipt.receiptDate().toLocalDate() + ")");
+        }
+        receiptLocks.ensureRow(receipt.id());
+        PaymentResult result = tx.execute(st -> {
+            long version = receiptLocks.lock(receipt.id());
+            checkBankRef(req);
+            BigDecimal paidSoFar = ReceiptPaymentSync.paidToSupplier(payments, receipt.id());
+            BigDecimal total = receipt.totalAmount();
+            if (!supplierRefund) {
+                BigDecimal outstanding = total.subtract(paidSoFar).max(BigDecimal.ZERO);
+                if (req.amount().compareTo(outstanding) > 0) {
+                    throw invalid("amount", "Số tiền vượt số còn phải trả NCC (" + outstanding.toPlainString() + ")");
                 }
-            });
-        } else {
-            sync.run();
+            } else if (req.amount().compareTo(paidSoFar) > 0) {
+                throw invalid("amount", "Số tiền NCC hoàn vượt số đã trả (" + paidSoFar.toPlainString() + ")");
+            }
+            Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
+            receiptLocks.bumpVersion(receipt.id(), version);
+            BigDecimal paid = paidSoFar.add(p.signedFor(Payment.Direction.OUT));
+            return new PaymentResult(PaymentResponse.of(p), receiptDocument(receipt, paid));
+        });
+        receiptSync.sync(receipt.id()); // lỗi → ReceiptPaymentSyncJob gửi lại
+        return result;
+    }
+
+    private static PaymentResult.Document receiptDocument(ProcurementClient.ReceiptInfo receipt, BigDecimal paid) {
+        BigDecimal total = receipt.totalAmount();
+        return new PaymentResult.Document(Payment.RefType.RECEIPT, receipt.id(), receipt.code(),
+                receipt.warehouseId(), total, paid, total.subtract(paid).max(BigDecimal.ZERO),
+                paymentStatus(total, paid), BigDecimal.ZERO);
+    }
+
+    // ------------------------------------------------------------------ chống ghi trùng
+
+    /** Cùng mã giao dịch ngân hàng đã ghi cùng chiều cho chứng từ này → 409 (bấm gửi 2 lần, nhập lại sao kê). */
+    private void checkBankRef(PaymentRequest req) {
+        if (StringUtils.hasText(req.bankRef()) && payments.existsByRefTypeAndRefIdAndDirectionAndBankRefIgnoreCase(
+                req.refType(), req.refId(), req.direction(), req.bankRef().trim())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Mã giao dịch " + req.bankRef().trim()
+                    + " đã được ghi cho chứng từ này");
         }
+    }
+
+    /** Request gửi lại cùng Idempotency-Key: trả thanh toán đã ghi (không ghi lần 2) với tình trạng hiện tại. */
+    private PaymentResult replay(Payment p, PaymentRequest req) {
+        boolean same = p.getRefType() == req.refType() && Objects.equals(p.getRefId(), req.refId())
+                && p.getDirection() == req.direction() && p.getMethod() == req.method()
+                && p.getAmount().compareTo(req.amount()) == 0;
+        if (!same) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Idempotency-Key đã dùng cho một thanh toán khác");
+        }
+        if (p.getRefType() == Payment.RefType.EXPORT_SLIP) {
+            SalesDocumentDao.SlipRow slip = documents.findSlip(p.getRefId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu xuất"));
+            checkAccess(slip.warehouseId());
+            return new PaymentResult(PaymentResponse.of(p), slipDocument(slip, slip.paidAmount(),
+                    paymentStatus(slip.totalAmount(), slip.paidAmount()), slip.depositRemaining()));
+        }
+        ProcurementClient.ReceiptInfo receipt = downstream(() -> procurement.info(p.getRefId())).data();
+        checkAccess(receipt.warehouseId());
+        return new PaymentResult(PaymentResponse.of(p),
+                receiptDocument(receipt, ReceiptPaymentSync.paidToSupplier(payments, receipt.id())));
     }
 
     // ------------------------------------------------------------------ lịch sử
 
     /**
-     * Lịch sử thanh toán (#60). Người không xem được mọi kho phải lọc theo một phiếu bán cụ thể thuộc kho của mình
-     * (bảng payments không có cột kho).
+     * Lịch sử thanh toán (#60, ADMIN / ACCOUNTANT / MANAGER). Người không xem được mọi kho phải lọc theo một phiếu
+     * bán cụ thể thuộc kho của mình (bảng payments không có cột kho).
      */
     @Transactional(readOnly = true)
     public PageResponse<PaymentResponse> list(Payment.RefType refType, Integer refId, Payment.Direction direction,
             Payment.Method method, LocalDate from, LocalDate to, Pageable pageable) {
         UserContext user = UserContextHolder.get();
+        checkDate("from", from);
+        checkDate("to", to);
         if (refId != null && refType == null) {
             throw invalid("refType", "Lọc theo chứng từ cần cả refType");
+        }
+        if (from != null && to != null && from.isAfter(to)) {
+            throw invalid("from", "Từ ngày phải trước đến ngày");
         }
         if (!user.allWarehouses()) {
             if (refType != Payment.RefType.EXPORT_SLIP || refId == null) {
@@ -208,17 +287,21 @@ public class PaymentService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu xuất"));
             checkAccess(slip.warehouseId());
         }
-        if (from != null && to != null && from.isAfter(to)) {
-            throw invalid("from", "Từ ngày phải trước đến ngày");
-        }
         return PageResponse.of(payments.search(refType, refId, direction, method,
                 from == null ? null : from.atStartOfDay(), to == null ? null : to.plusDays(1).atStartOfDay(),
                 pageable).map(PaymentResponse::of));
     }
 
+    /** Ngày lọc ngoài khoảng DATETIME dùng được ("đến ngày" còn cộng 1 ngày) → 400 thay vì 500. */
+    static void checkDate(String field, LocalDate date) {
+        if (date != null && (date.getYear() < MIN_YEAR || date.getYear() > 9998)) {
+            throw invalid(field, "Ngày không hợp lệ (năm " + MIN_YEAR + "–9998)");
+        }
+    }
+
     // ------------------------------------------------------------------ tiện ích
 
-    private Payment newPayment(PaymentRequest req, LocalDateTime paidAt) {
+    private Payment newPayment(PaymentRequest req, LocalDateTime paidAt, String key) {
         Payment p = new Payment();
         p.setRefType(req.refType());
         p.setRefId(req.refId());
@@ -228,6 +311,7 @@ public class PaymentService {
         p.setBankRef(StringUtils.hasText(req.bankRef()) ? req.bankRef().trim() : null);
         p.setPaidAt(paidAt);
         p.setNote(StringUtils.hasText(req.note()) ? req.note().trim() : null);
+        p.setIdempotencyKey(key);
         p.setCreatedBy(UserContextHolder.get().userId().intValue());
         return p;
     }

@@ -26,11 +26,10 @@ public class SalesDocumentDao {
             s.total_amount, s.deposit_amount, s.paid_amount, s.payment_status, s.due_date
             """;
 
-    /** Tiền cọc đã trừ của phiếu = tổng các lần DEPOSIT_DEDUCT. */
+    /** Tiền cọc đã trừ (ròng) của phiếu = trừ cọc (DEPOSIT_DEDUCT, IN) − trả lại vào cọc (DEPOSIT_DEDUCT, OUT). */
     private static final String DEPOSIT_USED = """
-            (SELECT COALESCE(SUM(p.amount), 0) FROM payments p
-             WHERE p.ref_type = 'EXPORT_SLIP' AND p.ref_id = s.id AND p.method = 'DEPOSIT_DEDUCT'
-               AND p.direction = 'IN') AS deposit_used
+            (SELECT COALESCE(SUM(CASE WHEN p.direction = 'IN' THEN p.amount ELSE -p.amount END), 0) FROM payments p
+             WHERE p.ref_type = 'EXPORT_SLIP' AND p.ref_id = s.id AND p.method = 'DEPOSIT_DEDUCT') AS deposit_used
             """;
 
     private final JdbcTemplate jdbc;
@@ -53,6 +52,11 @@ public class SalesDocumentDao {
         public BigDecimal depositRemaining() {
             return depositAmount.subtract(depositUsed).max(BigDecimal.ZERO);
         }
+
+        /** Phần khách đã trả bằng tiền mặt / chuyển khoản (không tính phần trừ cọc) – hoàn tiền tối đa bằng số này. */
+        public BigDecimal cashPaid() {
+            return paidAmount.subtract(depositUsed.max(BigDecimal.ZERO)).max(BigDecimal.ZERO);
+        }
     }
 
     /** Khóa dòng phiếu xuất tới hết transaction (2 lần ghi thanh toán cùng lúc chạy lần lượt). */
@@ -73,18 +77,13 @@ public class SalesDocumentDao {
     }
 
     /**
-     * Khóa khoảng chỉ mục payments của một chứng từ ở service khác (phiếu nhập): 2 transaction cùng ghi cho một
-     * chứng từ thì một bên chờ hoặc bị DB hủy do deadlock (→ 409), không bao giờ cùng vượt số còn phải trả.
+     * Phiếu bán đã xuất còn nợ (tổng > đã thu), lọc kho / khách; warehouseIds null = mọi kho. Gồm cả phiếu khách lẻ
+     * không có customer_id (công nợ gộp vào nhóm "khách lẻ").
      */
-    public void lockPaymentsOf(String refType, Integer refId) {
-        jdbc.queryForList("SELECT id FROM payments WHERE ref_type = ? AND ref_id = ? FOR UPDATE", refType, refId);
-    }
-
-    /** Phiếu bán đã xuất còn nợ (tổng > đã thu), lọc kho / khách; warehouseIds null = mọi kho. */
     public List<SlipRow> unpaidSaleSlips(Collection<Integer> warehouseIds, Integer warehouseId, Integer customerId) {
         StringBuilder sql = new StringBuilder("SELECT " + SLIP_COLUMNS + ", " + DEPOSIT_USED + """
                  FROM export_slips s
-                WHERE s.export_type = 'SALE' AND s.status = 'EXPORTED' AND s.customer_id IS NOT NULL
+                WHERE s.export_type = 'SALE' AND s.status = 'EXPORTED'
                   AND s.total_amount > s.paid_amount
                 """);
         List<Object> args = new ArrayList<>();
@@ -119,10 +118,18 @@ public class SalesDocumentDao {
              WHERE s.status = 'EXPORTED' AND s.export_type = 'SALE'
             """;
 
-    /** Dòng bán có serial này (mới nhất trước; serial có thể bán lại sau khi khách trả). */
+    /**
+     * Dòng bán có serial này, không phân biệt hoa thường (mới nhất trước; serial có thể bán lại sau khi khách trả).
+     * JSON_SEARCH coi %, _ là ký tự đại diện nên escape bằng '!'.
+     */
     public List<WarrantyRow> soldLinesBySerial(String serial) {
-        return jdbc.query(WARRANTY_SQL + " AND JSON_CONTAINS(i.serials, JSON_QUOTE(?))"
-                + " ORDER BY s.export_date DESC, s.id DESC LIMIT 20", this::warranty, serial);
+        return jdbc.query(WARRANTY_SQL
+                + " AND JSON_SEARCH(LOWER(CAST(i.serials AS CHAR)), 'one', LOWER(?), '!') IS NOT NULL"
+                + " ORDER BY s.export_date DESC, s.id DESC LIMIT 20", this::warranty, likeEscape(serial));
+    }
+
+    static String likeEscape(String value) {
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     /** Dòng bán theo mã sản phẩm lúc bán (snapshot), mới nhất trước. */

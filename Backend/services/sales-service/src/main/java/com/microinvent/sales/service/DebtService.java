@@ -10,6 +10,7 @@ import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.PageResponse;
 import com.microinvent.sales.client.ProcurementClient;
+import com.microinvent.sales.config.SalesTime;
 import com.microinvent.sales.domain.Payment;
 import com.microinvent.sales.repository.PaymentRepository;
 import com.microinvent.sales.repository.SalesDocumentDao;
@@ -29,51 +30,62 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
  * Công nợ (SRS 3.7.4, T34 – API #56–58). Phải thu: phiếu bán đã xuất còn nợ (thuê/mượn cộng thêm khi có
  * rental-service, W7). Phải trả: phiếu nhập NCC đã xác nhận (procurement) trừ số đã trả theo sổ payments.
- * Người không xem mọi kho chỉ thấy chứng từ của kho được gán.
+ * Người không xem mọi kho chỉ thấy chứng từ của kho được gán. Phiếu khách lẻ (không có customer_id) gộp vào một
+ * nhóm customerId = null. Số ngày quá hạn mặc định lấy từ cấu hình DEBT_OVERDUE_DAYS (identity-service).
+ * Không mở transaction: các câu đọc tự chạy, gọi procurement (Feign) không giữ kết nối DB.
  */
 @Service
-@Transactional(readOnly = true)
 public class DebtService {
 
-    /** Số ngày nợ cho phép khi phiếu không ghi hạn thanh toán (DEBT_OVERDUE_DAYS mặc định của hệ thống). */
-    public static final int DEFAULT_OVERDUE_DAYS = 30;
+    /** Nhóm công nợ của các phiếu bán không gắn khách hàng (customer_id null). */
+    static final String RETAIL_NAME = "Khách lẻ";
 
     private final SalesDocumentDao documents;
     private final PaymentRepository payments;
     private final ProcurementClient procurement;
+    private final SettingsProvider settings;
     private final Clock clock;
 
     @Autowired
-    public DebtService(SalesDocumentDao documents, PaymentRepository payments, ProcurementClient procurement) {
-        this(documents, payments, procurement, Clock.systemDefaultZone());
+    public DebtService(SalesDocumentDao documents, PaymentRepository payments, ProcurementClient procurement,
+            SettingsProvider settings) {
+        this(documents, payments, procurement, settings, Clock.system(SalesTime.ZONE));
     }
 
-    DebtService(SalesDocumentDao documents, PaymentRepository payments, ProcurementClient procurement, Clock clock) {
+    DebtService(SalesDocumentDao documents, PaymentRepository payments, ProcurementClient procurement,
+            SettingsProvider settings, Clock clock) {
         this.documents = documents;
         this.payments = payments;
         this.procurement = procurement;
+        this.settings = settings;
         this.clock = clock;
+    }
+
+    /** overdueDays của request, bỏ trống = cấu hình DEBT_OVERDUE_DAYS. */
+    int overdueDays(Integer requested) {
+        return requested != null ? requested : settings.debtOverdueDays();
     }
 
     // ------------------------------------------------------------------ phải thu khách
 
     public PageResponse<CustomerDebtResponse> customers(Integer warehouseId, Integer customerId, String q,
-            boolean overdueOnly, int overdueDays, int page, int size) {
+            boolean overdueOnly, Integer overdueDaysParam, int page, int size) {
         LocalDate today = LocalDate.now(clock);
-        Map<Integer, List<SalesDocumentDao.SlipRow>> byCustomer = unpaidSlips(warehouseId, customerId).stream()
-                .collect(Collectors.groupingBy(SalesDocumentDao.SlipRow::customerId, LinkedHashMap::new,
-                        Collectors.toList()));
+        int overdueDays = overdueDays(overdueDaysParam);
+        // LinkedHashMap nhận khóa null (khách lẻ); Collectors.groupingBy thì không.
+        Map<Integer, List<SalesDocumentDao.SlipRow>> byCustomer = new LinkedHashMap<>();
+        for (SalesDocumentDao.SlipRow s : unpaidSlips(warehouseId, customerId)) {
+            byCustomer.computeIfAbsent(s.customerId(), k -> new ArrayList<>()).add(s);
+        }
         String keyword = StringUtils.hasText(q) ? q.trim().toLowerCase(Locale.ROOT) : null;
         List<CustomerDebtResponse> result = new ArrayList<>();
         for (List<SalesDocumentDao.SlipRow> rows : byCustomer.values()) {
@@ -87,14 +99,15 @@ public class DebtService {
             result.add(d);
         }
         result.sort(Comparator.comparing(CustomerDebtResponse::outstanding).reversed()
-                .thenComparing(CustomerDebtResponse::customerId));
+                .thenComparing(CustomerDebtResponse::customerId, Comparator.nullsLast(Comparator.naturalOrder())));
         return page(result, page, size);
     }
 
     /** Phiếu bán quá hạn thanh toán (#57), quá hạn lâu nhất trước. */
-    public PageResponse<OverdueDebtResponse> overdue(Integer warehouseId, Integer customerId, int overdueDays,
-            int page, int size) {
+    public PageResponse<OverdueDebtResponse> overdue(Integer warehouseId, Integer customerId,
+            Integer overdueDaysParam, int page, int size) {
         LocalDate today = LocalDate.now(clock);
+        int overdueDays = overdueDays(overdueDaysParam);
         List<OverdueDebtResponse> result = new ArrayList<>();
         for (SalesDocumentDao.SlipRow s : unpaidSlips(warehouseId, customerId)) {
             LocalDate due = dueDate(s, overdueDays);
@@ -152,8 +165,9 @@ public class DebtService {
                 customer = s.customer();
             }
         }
-        return new CustomerDebtResponse(first.customerId(), text(customer, "code"), text(customer, "name"),
-                text(customer, "phone"), rows.size(), total, paid, outstanding, deposit,
+        boolean retail = first.customerId() == null;
+        return new CustomerDebtResponse(first.customerId(), retail ? null : text(customer, "code"),
+                retail ? RETAIL_NAME : text(customer, "name"), retail ? null : text(customer, "phone"), rows.size(), total, paid, outstanding, deposit,
                 outstanding.subtract(deposit).max(BigDecimal.ZERO), overdue, overdueCount, oldest);
     }
 

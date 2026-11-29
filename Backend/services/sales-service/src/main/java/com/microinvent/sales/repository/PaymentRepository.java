@@ -4,6 +4,7 @@ import com.microinvent.sales.domain.Payment;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +13,11 @@ import org.springframework.data.jpa.repository.Query;
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     List<Payment> findByRefTypeAndRefIdOrderByPaidAtAscIdAsc(Payment.RefType refType, Integer refId);
+
+    Optional<Payment> findByIdempotencyKey(String idempotencyKey);
+
+    boolean existsByRefTypeAndRefIdAndDirectionAndBankRefIgnoreCase(Payment.RefType refType, Integer refId,
+            Payment.Direction direction, String bankRef);
 
     List<Payment> findByRefTypeAndRefIdIn(Payment.RefType refType, Collection<Integer> refIds);
 

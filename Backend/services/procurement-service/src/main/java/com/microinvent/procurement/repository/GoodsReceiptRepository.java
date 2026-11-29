@@ -57,8 +57,15 @@ public interface GoodsReceiptRepository extends JpaRepository<GoodsReceipt, Inte
             """)
     List<GoodsReceipt> findPayables(Integer supplierId, Integer warehouseId);
 
-    /** Chỉ ghi 2 cột thanh toán – không ghi lại cả dòng phiếu (các cột khác do phần phiếu nhập quản lý). */
-    @Modifying(flushAutomatically = true)
-    @Query("UPDATE GoodsReceipt r SET r.paidAmount = :paidAmount, r.paymentStatus = :paymentStatus WHERE r.id = :id")
-    int updatePayment(Integer id, BigDecimal paidAmount, GoodsReceipt.PaymentStatus paymentStatus);
+    /**
+     * Chỉ ghi các cột thanh toán (không ghi lại cả dòng phiếu) và chỉ khi {@code version} mới hơn bản đã ghi:
+     * bản đồng bộ cũ từ sales-service đến muộn không ghi đè số mới. Trả 0 = bản cũ, bỏ qua.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE goods_receipts SET paid_amount = :paidAmount, payment_status = :paymentStatus,
+                   payment_version = :version
+            WHERE id = :id AND payment_version < :version
+            """, nativeQuery = true)
+    int updatePaymentIfNewer(Integer id, BigDecimal paidAmount, String paymentStatus, long version);
 }

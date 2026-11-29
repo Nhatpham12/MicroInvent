@@ -435,6 +435,19 @@ paths:
             '*/*':
               schema:
                 $ref: '#/components/schemas/ApiResponseListWarehouseRecipientResponse'
+  /internal/settings:
+    get:
+      tags:
+      - Internal
+      summary: 'Toàn bộ cấu hình dạng { key: value } (vd sales đọc DEBT_OVERDUE_DAYS)'
+      operationId: allSettingsInternal
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseMapStringString'
   /health:
     get:
       tags:
@@ -495,6 +508,19 @@ paths:
                 $ref: '#/components/schemas/ApiResponseMeResponse'
 components:
   schemas:
+    ApiResponseMapStringString:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          additionalProperties:
+            type: string
+        meta:
+          type: object
+        error:
+          $ref: '#/components/schemas/ApiError'
     UpdateUserRequest:
       type: object
       properties:

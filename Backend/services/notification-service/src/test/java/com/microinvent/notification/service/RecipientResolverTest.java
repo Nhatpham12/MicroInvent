@@ -61,4 +61,25 @@ class RecipientResolverTest {
         assertThatThrownBy(() -> resolver.resolve(req(null, 2, null)))
                 .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
     }
+
+    @Test
+    void emptyUserIdsNeverMeansWholeWarehouse() {
+        assertThatThrownBy(() -> resolver.resolve(req(List.of(), 2, null)))
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR);
+        verifyNoInteractions(identity);
+    }
+
+    @Test
+    void identityRejectingRequestIs400Not503() {
+        feign.Request request = feign.Request.create(feign.Request.HttpMethod.GET, "/internal/users/by-warehouse/-1",
+                java.util.Map.of(), null, java.nio.charset.StandardCharsets.UTF_8, null);
+        when(identity.byWarehouse(anyInt(), any())).thenThrow(
+                new feign.FeignException.BadRequest("bad", request, null, java.util.Map.of()),
+                new feign.FeignException.ServiceUnavailable("down", request, null, java.util.Map.of()));
+        assertThatThrownBy(() -> resolver.resolve(req(null, 2, null)))
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR);
+
+        assertThatThrownBy(() -> resolver.resolve(req(null, 2, null)))
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+    }
 }

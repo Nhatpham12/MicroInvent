@@ -45,3 +45,8 @@ microinvent:
     inventory-url: ${INVENTORY_URL:}
     catalog-url: ${CATALOG_URL:}
     procurement-url: ${PROCUREMENT_URL:}
+    identity-url: ${IDENTITY_URL:}
+  payment-sync:
+    # Gửi lại số đã trả NCC sang procurement cho phiếu chưa đồng bộ được (ReceiptPaymentSyncJob)
+    enabled: true
+    interval: 30s
