@@ -38,6 +38,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 class ExportSlipServiceTest {
 
@@ -245,6 +247,47 @@ class ExportSlipServiceTest {
         order.verify(inventory).reserve(startsWith("EXPORT_SLIP:9:restore:"), restored.capture());
         assertThat(restored.getValue().lines()).singleElement()
                 .extracting(InventoryClient.ReserveLine::qty).isEqualTo(2);
+    }
+
+    @Test
+    void listRejectsDatesOutsideDbRange() {
+        Pageable page = PageRequest.of(0, 20);
+        for (LocalDate bad : List.of(LocalDate.of(9999, 12, 31), LocalDate.MAX, LocalDate.of(0, 1, 1), LocalDate.MIN)) {
+            assertThatThrownBy(() -> service.list(null, null, null, null, bad, null, null, page))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+            assertThatThrownBy(() -> service.list(null, null, null, null, null, bad, null, page))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    @Test
+    void createRejectsQtyOverflowAcrossLinesAndDueDateOutsideDbRange() {
+        assertThatThrownBy(() -> service.create(request(VatRate.NONE, line(7, 2_000_000_000, "1", null),
+                line(7, 2_000_000_000, "1", null)))).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        for (LocalDate bad : List.of(LocalDate.of(10000, 1, 1), LocalDate.of(-5000, 1, 1))) {
+            assertThatThrownBy(() -> service.create(new ExportSlipRequest(1, null, 5, null, null, null, null, bad, null,
+                    null, List.of(line(7, 1, "1", null))))).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+        verify(inventory, never()).reserve(anyString(), any());
+    }
+
+    @Test
+    void paidSlipCannotBeEditedOrCancelledUntilRefunded() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        service.confirm(9);
+        saved.setPaidAmount(new BigDecimal("40"));
+
+        assertThatThrownBy(() -> service.cancel(9)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 3, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        verify(inventory, never()).release(anyString(), any());
+        assertThat(saved.getStatus()).isEqualTo(ExportSlip.Status.CONFIRMED);
+        assertThat(saved.getTotalAmount()).isEqualByComparingTo("100");
+
+        saved.setPaidAmount(new BigDecimal("0.00")); // đã hoàn hết tiền
+        service.cancel(9);
+        assertThat(saved.getStatus()).isEqualTo(ExportSlip.Status.CANCELLED);
     }
 
     @Test

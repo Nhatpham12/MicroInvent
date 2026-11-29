@@ -75,6 +75,8 @@ public class ExportSlipService {
     public PageResponse<ExportSlipResponse> list(Integer warehouseId, Integer customerId, ExportSlip.Status status,
             ExportSlip.ExportType exportType, LocalDate from, LocalDate to, String keyword, Pageable pageable) {
         UserContext user = UserContextHolder.get();
+        checkDate("from", from);
+        checkDate("to", to);
         boolean all;
         Set<Integer> ids;
         if (warehouseId != null) {
@@ -93,6 +95,13 @@ public class ExportSlipService {
                 likePattern(keyword), pageable).map(s -> ExportSlipResponse.of(s, false)));
     }
 
+    /** DATETIME của MySQL chỉ từ năm 1000 tới 9999 ("đến ngày" còn cộng thêm 1 ngày); ngoài khoảng → 400. */
+    private static void checkDate(String field, LocalDate date) {
+        if (date != null && (date.getYear() < 1000 || !date.isBefore(LocalDate.of(9999, 12, 31)))) {
+            throw invalid(field, "Ngày không hợp lệ");
+        }
+    }
+
     @Transactional(readOnly = true)
     public ExportSlipResponse get(Integer id) {
         ExportSlip s = slips.findById(id)
@@ -106,7 +115,7 @@ public class ExportSlipService {
     public JsonNode checkAvailability(AvailabilityRequest req) {
         checkAccess(req.warehouseId());
         Map<Integer, Integer> qty = new LinkedHashMap<>();
-        req.items().forEach(i -> qty.merge(i.productId(), i.qty(), Integer::sum));
+        req.items().forEach(i -> addQty(qty, i.productId(), i.qty(), "items"));
         return check(req.warehouseId(), qty);
     }
 
@@ -129,6 +138,7 @@ public class ExportSlipService {
     public ExportSlipResponse update(Integer id, ExportSlipRequest req) {
         ExportSlip s = lock(id);
         requireNotExported(s, "sửa");
+        requireUnpaid(s, "sửa");
         checkAccess(req.warehouseId());
         boolean wasReserved = s.isStockReserved();
         InventoryClient.ReserveRequest before = reserveRequest(s);
@@ -353,6 +363,7 @@ public class ExportSlipService {
     public ExportSlipResponse cancel(Integer id) {
         ExportSlip s = lock(id);
         requireNotExported(s, "hủy");
+        requireUnpaid(s, "hủy");
         if (s.isStockReserved()) {
             release(id, "cancel");
         }
@@ -436,6 +447,11 @@ public class ExportSlipService {
         if (type == ExportSlip.ExportType.SALE && req.customerId() == null) {
             throw invalid("customerId", "Phiếu bán hàng phải chọn khách hàng");
         }
+        if (req.dueDate() != null && (req.dueDate().getYear() < 1000 || req.dueDate().getYear() > 9999)) {
+            throw invalid("dueDate", "Ngày không hợp lệ");
+        }
+        Map<Integer, Integer> qty = new HashMap<>();
+        req.lines().forEach(l -> addQty(qty, l.productId(), l.qty(), "lines"));
         Map<Integer, JsonNode> products = loadProducts(req.lines());
         checkSerials(req.lines(), products);
         s.setCustomerSnapshot(req.customerId() == null ? null : loadCustomer(req.customerId()));
@@ -593,6 +609,22 @@ public class ExportSlipService {
         if (s.getStatus() == ExportSlip.Status.EXPORTED || s.getStatus() == ExportSlip.Status.CANCELLED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã " + (s.getStatus() == ExportSlip.Status.EXPORTED
                     ? "xuất" : "hủy") + ", không " + action + " được");
+        }
+    }
+
+    /** Phiếu đã có thanh toán: hủy / đổi dòng hàng làm kẹt tiền và sai payment_status → phải hoàn hết tiền trước. */
+    static void requireUnpaid(ExportSlip s, String action) {
+        if (s.getPaidAmount().signum() > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã thu tiền, hãy ghi hoàn tiền trước khi " + action);
+        }
+    }
+
+    /** Cộng dồn số lượng theo sản phẩm; tràn int → 400. */
+    private static void addQty(Map<Integer, Integer> qty, Integer productId, Integer add, String field) {
+        try {
+            qty.merge(productId, add, Math::addExact);
+        } catch (ArithmeticException ex) {
+            throw invalid(field, "Tổng số lượng của sản phẩm " + productId + " quá lớn");
         }
     }
 
