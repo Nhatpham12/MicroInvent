@@ -50,3 +50,6 @@ microinvent:
     # Gửi lại số đã trả NCC sang procurement cho phiếu chưa đồng bộ được (ReceiptPaymentSyncJob)
     enabled: true
     interval: 30s
+  outbox:
+    # export.exported... ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true

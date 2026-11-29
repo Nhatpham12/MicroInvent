@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.microinvent.common.exception.BusinessException;
+import com.microinvent.common.exception.ErrorCode;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
@@ -34,5 +35,12 @@ class PageRequestsTest {
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> PageRequests.of(-1, 20, null, ALLOWED, Sort.unsorted()))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void rejectsOffsetBeyondInt() {
+        assertThat(PageRequests.of(21474836, 100, null, ALLOWED, Sort.unsorted()).getOffset()).isEqualTo(2147483600L);
+        assertThatThrownBy(() -> PageRequests.of(21474837, 100, null, ALLOWED, Sort.unsorted()))
+                .extracting("code").isEqualTo(ErrorCode.BAD_REQUEST);
     }
 }
