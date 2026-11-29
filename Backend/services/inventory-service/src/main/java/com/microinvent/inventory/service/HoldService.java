@@ -100,6 +100,7 @@ public class HoldService {
         Warehouse w = requireWritable(req.warehouseId());
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiresAt = req.expiresAt() != null ? req.expiresAt() : now.plusDays(defaultDays);
+        checkExpiry(expiresAt);
         if (!expiresAt.isAfter(now)) {
             throw invalid("expiresAt", "Hạn giữ phải sau thời điểm hiện tại");
         }
@@ -132,6 +133,7 @@ public class HoldService {
         StockHold h = holds.lockById(id).orElseThrow(HoldService::notFound);
         checkAccess(h.getWarehouseId());
         requireManualActive(h);
+        checkExpiry(req.expiresAt());
         LocalDateTime now = LocalDateTime.now(clock);
         if (!req.expiresAt().isAfter(now) || (h.getExpiresAt() != null && !req.expiresAt().isAfter(h.getExpiresAt()))) {
             throw invalid("expiresAt", "Hạn giữ mới phải sau hạn hiện tại và sau thời điểm hiện tại");
@@ -142,9 +144,7 @@ public class HoldService {
 
     /** Nhả lượt giữ thủ công: trả lại tồn khả dụng, serial về AVAILABLE. Giữ cho chứng từ thì nhả qua chứng từ. */
     public HoldView release(Long id) {
-        StockHold peek = holds.findById(id).orElseThrow(HoldService::notFound);
-        checkAccess(peek.getWarehouseId());
-        requireManualActive(peek);
+        checkAccess(holds.findKey(id).orElseThrow(HoldService::notFound).getWarehouseId());
         return view(finish(id, StockHold.Status.RELEASED));
     }
 
@@ -155,11 +155,11 @@ public class HoldService {
      * @return true nếu đã nhả
      */
     public boolean expire(Long id) {
-        StockHold peek = holds.findById(id).orElse(null);
-        if (peek == null || peek.getStatus() != StockHold.Status.ACTIVE) {
+        StockHoldRepository.HoldKey key = holds.findKey(id).orElse(null);
+        if (key == null) {
             return false;
         }
-        balances.lock(peek.getProductId(), peek.getWarehouseId());
+        balances.lock(key.getProductId(), key.getWarehouseId());
         StockHold h = holds.lockById(id).orElseThrow();
         if (h.getStatus() != StockHold.Status.ACTIVE || h.getExpiresAt() == null
                 || h.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
@@ -171,19 +171,17 @@ public class HoldService {
 
     /** Khóa dòng tồn → serial → lượt giữ rồi trả lại tồn khả dụng; kiểm lại còn ACTIVE sau khi khóa. */
     private StockHold finish(Long id, StockHold.Status status) {
-        StockHold peek = holds.findById(id).orElseThrow(HoldService::notFound);
-        StockBalance b = balances.lock(peek.getProductId(), peek.getWarehouseId()).orElseThrow();
-        if (peek.getStockItemId() != null) {
-            items.lockByIds(List.of(peek.getStockItemId())).forEach(u -> {
-                u.setStatus(StockItem.Status.AVAILABLE);
-                u.setCurrentRefType(null);
-                u.setCurrentRefId(null);
-            });
-        }
+        StockHoldRepository.HoldKey key = holds.findKey(id).orElseThrow(HoldService::notFound);
+        StockBalance b = balances.lock(key.getProductId(), key.getWarehouseId()).orElseThrow();
+        List<StockItem> units = key.getStockItemId() == null ? List.of()
+                : items.lockByIds(List.of(key.getStockItemId()));
         StockHold h = holds.lockById(id).orElseThrow(HoldService::notFound);
-        if (h.getStatus() != StockHold.Status.ACTIVE) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Lượt giữ không còn hiệu lực");
-        }
+        requireManualActive(h);
+        units.forEach(u -> {
+            u.setStatus(StockItem.Status.AVAILABLE);
+            u.setCurrentRefType(null);
+            u.setCurrentRefId(null);
+        });
         b.setQtyHold(b.getQtyHold() - h.getQty());
         h.setStatus(status);
         return h;
@@ -284,6 +282,13 @@ public class HoldService {
         h.setRefType(StockHold.RefType.MANUAL);
         h.setExpiresAt(expiresAt);
         return h;
+    }
+
+    /** DATETIME của MySQL chỉ tới năm 9999. */
+    private static void checkExpiry(LocalDateTime expiresAt) {
+        if (expiresAt.getYear() > 9999) {
+            throw invalid("expiresAt", "Hạn giữ không hợp lệ");
+        }
     }
 
     private static void requireManualActive(StockHold h) {

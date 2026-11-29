@@ -4,6 +4,7 @@ import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
+import com.microinvent.common.web.PageRequests;
 import com.microinvent.common.web.PageResponse;
 import com.microinvent.inventory.domain.StockBalance;
 import com.microinvent.inventory.domain.StockItem;
@@ -56,6 +57,7 @@ public class StockQueryService {
     public PageResponse<StockBalanceView> list(Integer warehouseId, Integer productId, Boolean hasStock,
             Pageable pageable) {
         checkSort(pageable.getSort(), BALANCE_SORT);
+        PageRequests.requireValidOffset(pageable);
         Scope s = scope(warehouseId);
         Map<Integer, String> names = warehouseNames();
         return PageResponse.of(balances.search(s.all(), s.ids(), productId, hasStock, pageable)
@@ -98,6 +100,7 @@ public class StockQueryService {
     public PageResponse<StockItemView> listItems(Integer warehouseId, Integer productId, StockItem.Status status,
             String keyword, Pageable pageable) {
         checkSort(pageable.getSort(), ITEM_SORT);
+        PageRequests.requireValidOffset(pageable);
         Scope s = scope(warehouseId);
         return PageResponse.of(items.search(s.all(), s.ids(), productId, status, likePattern(keyword), pageable)
                 .map(i -> StockItemView.of(i, null)));
@@ -116,6 +119,9 @@ public class StockQueryService {
     public PageResponse<StockResult.Movement> listMovements(Integer warehouseId, Integer productId,
             StockMovement.Type type, LocalDate from, LocalDate to, Pageable pageable) {
         checkSort(pageable.getSort(), MOVEMENT_SORT);
+        checkDate("from", from);
+        checkDate("to", to);
+        PageRequests.requireValidOffset(pageable);
         Scope s = scope(warehouseId);
         return PageResponse.of(movements.search(s.all(), s.ids(), productId, type,
                 from == null ? null : from.atStartOfDay(), to == null ? null : to.plusDays(1).atStartOfDay(), pageable)
@@ -161,6 +167,14 @@ public class StockQueryService {
     }
 
     /** Trường sort lạ làm Hibernate lỗi khi dựng query (500) – chặn trước, trả 400. */
+    /** DATETIME của MySQL chỉ từ năm 1000 tới 9999 ("đến ngày" còn cộng thêm 1 ngày); ngoài khoảng → 400. */
+    private static void checkDate(String field, LocalDate date) {
+        if (date != null && (date.getYear() < 1000 || !date.isBefore(LocalDate.of(9999, 12, 31)))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                    Map.of(field, "Ngày không hợp lệ"));
+        }
+    }
+
     private static void checkSort(Sort sort, Set<String> allowed) {
         for (Sort.Order order : sort) {
             if (!allowed.contains(order.getProperty())) {
