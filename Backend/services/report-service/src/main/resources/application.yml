@@ -10,6 +10,13 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 3000
+            read-timeout: 15000
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
@@ -44,3 +51,33 @@ microinvent:
     url-template: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/report_%s?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
+  internal:
+    # Bắt buộc đặt INTERNAL_API_KEY (gọi /internal/** của service khác).
+    api-key: ${INTERNAL_API_KEY}
+  clients:
+    # Để trống = tìm qua Eureka (lb://<service>); đặt URL khi chạy không có Eureka.
+    identity-url: ${IDENTITY_URL:}
+    catalog-url: ${CATALOG_URL:}
+    inventory-url: ${INVENTORY_URL:}
+    procurement-url: ${PROCUREMENT_URL:}
+    sales-url: ${SALES_URL:}
+    rental-url: ${RENTAL_URL:}
+    notification-url: ${NOTIFICATION_URL:}
+  jobs:
+    # Tắt mọi job định kỳ (cảnh báo, read model) – dùng khi test / chạy thử
+    enabled: ${REPORT_JOBS_ENABLED:true}
+  alerts:
+    # T35: quét cảnh báo định kỳ, gửi theo kho qua notification-service
+    interval: 15m
+    initial-delay: 1m
+    hold-within-hours: 24      # giữ hàng sắp hết hạn trong 24 giờ tới
+    pending-hours: 24          # phiếu chờ duyệt / xác nhận quá 24 giờ
+    repeat-hours: 24           # cảnh báo chưa xử lý thì nhắc lại sau 24 giờ
+    max-per-run: 200
+  read-model:
+    # T36: nạp biến động tồn từ inventory-service, chụp tồn cuối ngày
+    movement-interval: 2m
+    movement-overlap: 10m
+    page-size: 500
+    max-pages: 20
+    snapshot-cron: "0 55 23 * * *"
