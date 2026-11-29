@@ -106,10 +106,14 @@ public class DebtService {
     /** Phiếu bán quá hạn thanh toán (#57), quá hạn lâu nhất trước. */
     public PageResponse<OverdueDebtResponse> overdue(Integer warehouseId, Integer customerId,
             Integer overdueDaysParam, int page, int size) {
-        LocalDate today = LocalDate.now(clock);
-        int overdueDays = overdueDays(overdueDaysParam);
+        return page(overdueRows(unpaidSlips(warehouseId, customerId), LocalDate.now(clock),
+                overdueDays(overdueDaysParam)), page, size);
+    }
+
+    private static List<OverdueDebtResponse> overdueRows(List<SalesDocumentDao.SlipRow> slips, LocalDate today,
+            int overdueDays) {
         List<OverdueDebtResponse> result = new ArrayList<>();
-        for (SalesDocumentDao.SlipRow s : unpaidSlips(warehouseId, customerId)) {
+        for (SalesDocumentDao.SlipRow s : slips) {
             LocalDate due = dueDate(s, overdueDays);
             if (due == null || !isOverdue(s, due, today)) {
                 continue;
@@ -123,7 +127,59 @@ public class DebtService {
         }
         result.sort(Comparator.comparingLong(OverdueDebtResponse::daysOverdue).reversed()
                 .thenComparing(OverdueDebtResponse::slipId));
-        return page(result, page, size);
+        return result;
+    }
+
+    /**
+     * Tổng hợp phải thu cho báo cáo công nợ (report-service, API #67): tổng các phiếu bán còn nợ trong phạm vi kho,
+     * khách nợ nhiều nhất và phiếu quá hạn lâu nhất (mỗi danh sách tối đa {@code limit}).
+     *
+     * @param scope kho được xem (null = mọi kho) – report-service đã tính theo người xem
+     */
+    public ReceivableSummary receivableSummary(Collection<Integer> scope, Integer overdueDaysParam, int limit) {
+        LocalDate today = LocalDate.now(clock);
+        int overdueDays = overdueDays(overdueDaysParam);
+        List<SalesDocumentDao.SlipRow> slips = documents.unpaidSaleSlips(scope, null, null);
+        Map<Integer, List<SalesDocumentDao.SlipRow>> byCustomer = new LinkedHashMap<>();
+        for (SalesDocumentDao.SlipRow s : slips) {
+            byCustomer.computeIfAbsent(s.customerId(), k -> new ArrayList<>()).add(s);
+        }
+        List<CustomerDebtResponse> customers = new ArrayList<>();
+        for (List<SalesDocumentDao.SlipRow> rows : byCustomer.values()) {
+            customers.add(customerDebt(rows, today, overdueDays));
+        }
+        customers.sort(Comparator.comparing(CustomerDebtResponse::outstanding).reversed()
+                .thenComparing(CustomerDebtResponse::customerId, Comparator.nullsLast(Comparator.naturalOrder())));
+        List<OverdueDebtResponse> overdue = overdueRows(slips, today, overdueDays);
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal paid = BigDecimal.ZERO;
+        BigDecimal outstanding = BigDecimal.ZERO;
+        BigDecimal deposit = BigDecimal.ZERO;
+        BigDecimal net = BigDecimal.ZERO;
+        BigDecimal overdueAmount = BigDecimal.ZERO;
+        int overdueCustomers = 0;
+        for (CustomerDebtResponse c : customers) {
+            total = total.add(c.totalAmount());
+            paid = paid.add(c.paidAmount());
+            outstanding = outstanding.add(c.outstanding());
+            deposit = deposit.add(c.depositRemaining());
+            net = net.add(c.netOutstanding());
+            overdueAmount = overdueAmount.add(c.overdueAmount());
+            if (c.overdueSlipCount() > 0) {
+                overdueCustomers++;
+            }
+        }
+        return new ReceivableSummary(overdueDays, customers.size(), slips.size(), total, paid, outstanding, deposit,
+                net, overdueAmount, overdue.size(), overdueCustomers,
+                customers.subList(0, Math.min(limit, customers.size())),
+                overdue.subList(0, Math.min(limit, overdue.size())));
+    }
+
+    /** @param netOutstanding còn phải thu sau khi trừ hết tiền cọc còn lại */
+    public record ReceivableSummary(int overdueDays, int customerCount, int slipCount, BigDecimal totalAmount,
+            BigDecimal paidAmount, BigDecimal outstanding, BigDecimal depositRemaining, BigDecimal netOutstanding,
+            BigDecimal overdueAmount, int overdueSlipCount, int overdueCustomerCount,
+            List<CustomerDebtResponse> topCustomers, List<OverdueDebtResponse> overdueSlips) {
     }
 
     private List<SalesDocumentDao.SlipRow> unpaidSlips(Integer warehouseId, Integer customerId) {

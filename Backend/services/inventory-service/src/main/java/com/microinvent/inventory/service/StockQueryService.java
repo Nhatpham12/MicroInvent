@@ -45,13 +45,15 @@ public class StockQueryService {
     private final StockBalanceRepository balances;
     private final StockItemRepository items;
     private final StockMovementRepository movements;
+    private final MinStockService minStock;
 
     public StockQueryService(WarehouseRepository warehouses, StockBalanceRepository balances,
-            StockItemRepository items, StockMovementRepository movements) {
+            StockItemRepository items, StockMovementRepository movements, MinStockService minStock) {
         this.warehouses = warehouses;
         this.balances = balances;
         this.items = items;
         this.movements = movements;
+        this.minStock = minStock;
     }
 
     public PageResponse<StockBalanceView> list(Integer warehouseId, Integer productId, Boolean hasStock,
@@ -109,9 +111,9 @@ public class StockQueryService {
     public List<LowStockView> lowStock(Integer warehouseId) {
         Scope s = scope(warehouseId);
         Map<Integer, String> names = warehouseNames();
-        return balances.findBelowMin(s.all(), s.ids()).stream()
-                .map(r -> new LowStockView(r.getProductId(), r.getWarehouseId(), names.get(r.getWarehouseId()),
-                        r.getAvailable(), r.getMinStock(), r.getMinStock() - r.getAvailable()))
+        return minStock.belowMin(s.all(), s.ids()).stream()
+                .map(r -> new LowStockView(r.productId(), r.warehouseId(), names.get(r.warehouseId()),
+                        r.available(), r.minStock(), r.shortage()))
                 .toList();
     }
 

@@ -6,10 +6,13 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -147,6 +150,128 @@ public class ReportSourceDao {
                  LIMIT ?
                 """, (rs, i) -> new BalanceRow(rs.getLong(1), rs.getInt(2), rs.getInt(3), rs.getInt(4), rs.getInt(5),
                 rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getBigDecimal(9)), afterId, limit);
+    }
+
+    // ------------------------------------------------------------------ API báo cáo (T45)
+
+    public record WarehouseRow(Integer id, String code, String name, String type, String status, String color) {
+    }
+
+    public List<WarehouseRow> warehouses() {
+        return jdbc.query("SELECT id, code, name, type, status, color FROM warehouses ORDER BY id",
+                (rs, i) -> new WarehouseRow(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6)));
+    }
+
+    public record TransferReportRow(Integer id, String code, String status, Integer fromWarehouseId,
+            Integer toWarehouseId, LocalDateTime createdAt, LocalDateTime shippedAt, LocalDate expectedDate,
+            LocalDateTime receivedAt, BigDecimal totalValue) {
+    }
+
+    public record TransferItemRow(Integer transferId, Integer productId, String productCode, String productName,
+            int qtySent, Integer qtyReceived) {
+    }
+
+    /**
+     * Lịch sử phiếu chuyển (không tính nháp) lọc theo ngày tạo, kho đi / đến, trạng thái, sản phẩm. {@code scope}
+     * null = mọi kho, ngược lại phiếu có kho đi hoặc kho đến thuộc scope. Mới nhất trước, tối đa {@code limit}.
+     */
+    public List<TransferReportRow> transferHistory(Collection<Integer> scope, LocalDate from, LocalDate to,
+            Integer fromWarehouseId, Integer toWarehouseId, Collection<String> statuses, Integer productId,
+            int limit) {
+        if (scope != null && scope.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder sql = new StringBuilder("""
+                SELECT t.id, t.code, t.status, t.from_warehouse_id, t.to_warehouse_id, t.created_at, t.shipped_at,
+                       t.expected_date, t.received_at, t.total_value
+                  FROM stock_transfers t
+                 WHERE t.status <> 'DRAFT'
+                """);
+        MapSqlParameterSource p = new MapSqlParameterSource();
+        if (scope != null) {
+            sql.append(" AND (t.from_warehouse_id IN (:scope) OR t.to_warehouse_id IN (:scope))");
+            p.addValue("scope", scope);
+        }
+        if (from != null) {
+            sql.append(" AND t.created_at >= :from");
+            p.addValue("from", Timestamp.valueOf(from.atStartOfDay()));
+        }
+        if (to != null) {
+            sql.append(" AND t.created_at < :to");
+            p.addValue("to", Timestamp.valueOf(to.plusDays(1).atStartOfDay()));
+        }
+        if (fromWarehouseId != null) {
+            sql.append(" AND t.from_warehouse_id = :fromWh");
+            p.addValue("fromWh", fromWarehouseId);
+        }
+        if (toWarehouseId != null) {
+            sql.append(" AND t.to_warehouse_id = :toWh");
+            p.addValue("toWh", toWarehouseId);
+        }
+        if (statuses != null && !statuses.isEmpty()) {
+            sql.append(" AND t.status IN (:statuses)");
+            p.addValue("statuses", statuses);
+        }
+        if (productId != null) {
+            sql.append(" AND EXISTS (SELECT 1 FROM stock_transfer_items x WHERE x.transfer_id = t.id"
+                    + " AND x.product_id = :productId)");
+            p.addValue("productId", productId);
+        }
+        sql.append(" ORDER BY t.created_at DESC, t.id DESC LIMIT :limit");
+        p.addValue("limit", limit);
+        return named().query(sql.toString(), p, (rs, i) -> {
+            java.sql.Date expected = rs.getDate(8);
+            return new TransferReportRow(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getInt(5),
+                    toLocal(rs.getTimestamp(6)), toLocal(rs.getTimestamp(7)),
+                    expected == null ? null : expected.toLocalDate(), toLocal(rs.getTimestamp(9)),
+                    rs.getBigDecimal(10));
+        });
+    }
+
+    public List<TransferItemRow> transferItems(Collection<Integer> transferIds) {
+        if (transferIds.isEmpty()) {
+            return List.of();
+        }
+        return named().query("""
+                SELECT transfer_id, product_id, JSON_UNQUOTE(JSON_EXTRACT(product_snapshot, '$.code')),
+                       JSON_UNQUOTE(JSON_EXTRACT(product_snapshot, '$.name')), qty_sent, qty_received
+                  FROM stock_transfer_items
+                 WHERE transfer_id IN (:ids)
+                 ORDER BY transfer_id, id
+                """, new MapSqlParameterSource("ids", transferIds), (rs, i) -> new TransferItemRow(rs.getInt(1),
+                rs.getInt(2), rs.getString(3), rs.getString(4), rs.getInt(5), rs.getObject(6, Integer.class)));
+    }
+
+    /** Dashboard: phiếu đang chuyển đến (kho đến thuộc scope) và phiếu chờ duyệt (kho đi thuộc scope). */
+    public record TransferCounts(int incomingTransfers, int incomingQty, int pendingApproval) {
+    }
+
+    public TransferCounts transferCounts(Collection<Integer> scope) {
+        if (scope != null && scope.isEmpty()) {
+            return new TransferCounts(0, 0, 0);
+        }
+        MapSqlParameterSource p = new MapSqlParameterSource();
+        String inScope = "";
+        String fromScope = "";
+        if (scope != null) {
+            p.addValue("scope", scope);
+            inScope = " AND t.to_warehouse_id IN (:scope)";
+            fromScope = " AND t.from_warehouse_id IN (:scope)";
+        }
+        Integer[] incoming = named().queryForObject("""
+                SELECT COUNT(DISTINCT t.id), COALESCE(SUM(i.qty_sent), 0)
+                  FROM stock_transfers t LEFT JOIN stock_transfer_items i ON i.transfer_id = t.id
+                 WHERE t.status = 'IN_TRANSIT'""" + inScope, p,
+                (rs, i) -> new Integer[] {rs.getInt(1), rs.getInt(2)});
+        Integer pending = named().queryForObject(
+                "SELECT COUNT(*) FROM stock_transfers t WHERE t.status = 'PENDING'" + fromScope, p, Integer.class);
+        return new TransferCounts(incoming == null ? 0 : incoming[0], incoming == null ? 0 : incoming[1],
+                pending == null ? 0 : pending);
+    }
+
+    private NamedParameterJdbcTemplate named() {
+        return new NamedParameterJdbcTemplate(jdbc);
     }
 
     private static TransferRow transfer(ResultSet rs, int i) throws SQLException {
