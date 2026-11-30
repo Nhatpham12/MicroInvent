@@ -489,6 +489,16 @@
   font-size: 14px;
 }
 
+.export-payment-warning {
+  margin: -8px 0 0;
+  border: 1px solid #f2d38a;
+  border-radius: 7px;
+  padding: 10px 12px;
+  color: #735b2a;
+  background: #fffcf4;
+  font-size: 13px;
+}
+
 .export-form-hint {
   margin: -8px 0 0;
   color: #7a8497;
@@ -744,8 +754,24 @@
 }
 
 @media print {
+  .app-shell {
+    padding-top: 0;
+    background: #fff;
+  }
+
+  .app-header,
+  .app-sidebar {
+    display: none;
+  }
+
   .export-page {
+    display: flex;
     padding: 0;
+  }
+
+  .app-main {
+    min-height: 0;
+    margin: 0;
   }
 
   .export-detail-actions,

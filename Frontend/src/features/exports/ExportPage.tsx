@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
+import { mockSessionUser } from '../auth/mockSession'
 import {
   exportPartners,
   exportProducts,
+  exportSalesUsers,
   exportWarehouses,
   useExportStore,
 } from './exportStore'
@@ -69,19 +71,30 @@ function makeLine(productId: number, warehouseId: number): ExportLine {
 }
 
 function getShortages(lines: ExportLine[], warehouseId: number): ExportShortage[] {
-  return lines.flatMap((line) => {
-    const shortage = Math.max(0, line.qty - line.available)
+  const requestedByProduct = new Map<number, { line: ExportLine; requested: number }>()
+  for (const line of lines) {
+    const current = requestedByProduct.get(line.productId)
+    requestedByProduct.set(line.productId, {
+      line,
+      requested: (current?.requested ?? 0) + line.qty,
+    })
+  }
+
+  return [...requestedByProduct.entries()].flatMap(([productId, item]) => {
+    const line = item.line
+    const product = exportProducts.find((option) => option.id === productId)
+    const available = product?.availableByWarehouse[warehouseId] ?? 0
+    const shortage = Math.max(0, item.requested - available)
     if (!shortage) return []
     return [{
-      productId: line.productId,
+      productId,
       productName: line.productName,
-      requested: line.qty,
-      available: line.available,
+      requested: item.requested,
+      available,
       shortage,
       otherWarehouses: exportWarehouses
         .filter((warehouse) => warehouse.id !== warehouseId)
         .map((warehouse) => {
-          const product = exportProducts.find((item) => item.id === line.productId)
           return {
             warehouseId: warehouse.id,
             warehouseName: warehouse.name,
@@ -91,6 +104,18 @@ function getShortages(lines: ExportLine[], warehouseId: number): ExportShortage[
         .filter((warehouse) => warehouse.available > 0),
     }]
   })
+}
+
+function normalizedSerials(serials: string[]) {
+  return serials.map((serial) => serial.trim()).filter(Boolean)
+}
+
+function priceFor(line: ExportLine) {
+  return line.unitPrice ?? exportProducts.find((product) => product.id === line.productId)?.defaultPrice ?? 0
+}
+
+function salesUserName(salesUserId: number | null) {
+  return exportSalesUsers.find((user) => user.id === salesUserId)?.name ?? '—'
 }
 
 function ExportPage({ mode }: ExportPageProps) {
@@ -113,13 +138,15 @@ function ExportPage({ mode }: ExportPageProps) {
         </AppShell>
       )
     }
-    if (slip && (slip.status === 'EXPORTED' || slip.status === 'CANCELLED')) {
+    if (slip && (slip.status === 'EXPORTED' || slip.status === 'CANCELLED' || slip.paidAmount > 0)) {
       return (
         <AppShell activePath="/exports">
           <div className="export-page">
             <section className="export-empty">
               <h1>Không thể sửa phiếu xuất</h1>
-              <p>Phiếu đã xuất hoặc đã hủy nên không còn được chỉnh sửa.</p>
+              <p>{slip.paidAmount > 0
+                ? 'Phiếu đã thu tiền; cần hoàn tiền trước khi chỉnh sửa.'
+                : 'Phiếu đã xuất hoặc đã hủy nên không còn được chỉnh sửa.'}</p>
               <Link className="export-button export-button-primary" to={`/exports/${slip.id}`}>Xem chi tiết</Link>
             </section>
           </div>
@@ -277,22 +304,54 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
   const [warehouseId, setWarehouseId] = useState(slip?.warehouseId ?? exportWarehouses[0].id)
   const [customerId, setCustomerId] = useState(slip?.customerId ? String(slip.customerId) : '')
   const [exportType, setExportType] = useState<ExportType>(slip?.exportType ?? 'SALE')
+  const [salesUserId, setSalesUserId] = useState(slip?.salesUserId ?? mockSessionUser.id)
   const [dueDate, setDueDate] = useState(slip?.dueDate ?? '')
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>(slip?.deliveryMethod ?? 'PICKUP')
   const [trackingNo, setTrackingNo] = useState(slip?.trackingNo ?? '')
   const [vatRate, setVatRate] = useState(slip?.vatRate ?? '10')
-  const [depositAmount, setDepositAmount] = useState(slip?.depositAmount ?? 0)
+  const [depositAmount, setDepositAmount] = useState(String(slip?.depositAmount ?? 0))
   const [note, setNote] = useState(slip?.note ?? '')
   const [lines, setLines] = useState<ExportLine[]>(
-    slip?.lines.map((item) => ({ ...item })) ?? [makeLine(exportProducts[0].id, exportWarehouses[0].id)],
+    slip?.lines.map((item) => ({
+      ...item,
+      available: exportProducts.find((product) => product.id === item.productId)?.availableByWarehouse[slip.warehouseId] ?? 0,
+    })) ?? [makeLine(exportProducts[0].id, exportWarehouses[0].id)],
   )
   const [error, setError] = useState('')
+  const [isDirty, setIsDirty] = useState(false)
 
   const shortages = useMemo(() => getShortages(lines, warehouseId), [lines, warehouseId])
-  const subtotal = lines.reduce((sum, item) => sum + item.qty * item.unitPrice, 0)
+  const subtotal = lines.reduce((sum, item) => sum + item.qty * priceFor(item), 0)
   const vatAmount = vatRate === 'NONE' ? 0 : Math.round(subtotal * Number(vatRate)) / 100
   const total = subtotal + vatAmount
   const isSale = exportType === 'SALE'
+
+  useEffect(() => {
+    if (!isDirty) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    const handleInternalNavigation = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) return
+      const link = event.target.closest('a[href]')
+      if (!(link instanceof HTMLAnchorElement) || link.target || link.origin !== window.location.origin) return
+      const target = new URL(link.href)
+      if (target.pathname === window.location.pathname && target.search === window.location.search) return
+      if (!window.confirm('Bạn có thay đổi chưa lưu. Rời trang và bỏ các thay đổi này?')) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      setIsDirty(false)
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    document.addEventListener('click', handleInternalNavigation, true)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      document.removeEventListener('click', handleInternalNavigation, true)
+    }
+  }, [isDirty])
 
   function changeWarehouse(value: number) {
     setWarehouseId(value)
@@ -310,21 +369,50 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
-    const confirmImmediately = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'confirm'
+    const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null
+    const confirmImmediately = submitter instanceof HTMLButtonElement && submitter.value === 'confirm'
     if (isSale && !customerId) {
       setError('Vui lòng chọn khách hàng cho phiếu bán hàng.')
       return
     }
-    if (lines.length === 0 || lines.some((item) => item.qty < 1 || item.unitPrice < 0)) {
-      setError('Mỗi dòng sản phẩm cần có số lượng lớn hơn 0 và đơn giá hợp lệ.')
+    if (lines.length === 0 || lines.some((item) =>
+      !Number.isInteger(item.qty) ||
+      item.qty < 1 ||
+      item.qty > 2_147_483_647 ||
+      (item.unitPrice !== undefined && (!Number.isFinite(item.unitPrice) || item.unitPrice < 0 || !/^\d{1,16}(\.\d{1,2})?$/.test(String(item.unitPrice)))),
+    )) {
+      setError('Mỗi dòng cần có số lượng nguyên hợp lệ và đơn giá không âm, tối đa 2 chữ số thập phân.')
       return
     }
-    if (lines.some((item) => item.hasSerial && item.serials.length !== item.qty)) {
+    const serialSet = new Set<string>()
+    const duplicateSerial = lines.some((item) => {
+      const serials = normalizedSerials(item.serials)
+      if (item.hasSerial && serials.length !== item.qty) return false
+      return serials.some((serial) => {
+        const key = serial.toLocaleLowerCase()
+        if (serialSet.has(key)) return true
+        serialSet.add(key)
+        return false
+      })
+    })
+    if (lines.some((item) => item.hasSerial && normalizedSerials(item.serials).length !== item.qty)) {
       setError('Số serial phải khớp với số lượng của từng sản phẩm quản lý theo serial.')
+      return
+    }
+    if (duplicateSerial) {
+      setError('Không thể nhập trùng serial trong cùng một phiếu xuất.')
       return
     }
     if (confirmImmediately && shortages.length > 0) {
       setError('Không thể xác nhận vì kho xuất đang thiếu hàng. Hãy lưu phiếu và xử lý thiếu tồn trước.')
+      return
+    }
+    if (depositAmount && !/^\d{1,16}(\.\d{1,2})?$/.test(depositAmount)) {
+      setError('Tiền cọc phải không âm và có tối đa 2 chữ số thập phân.')
+      return
+    }
+    if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(`${dueDate}T00:00:00`)))) {
+      setError('Vui lòng nhập hạn thanh toán hợp lệ từ năm 0001 đến 9999.')
       return
     }
     const warehouse = exportWarehouses.find((item) => item.id === warehouseId)
@@ -343,12 +431,12 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
       deliveryMethod,
       trackingNo: deliveryMethod === 'CARRIER' ? trackingNo.trim() : '',
       vatRate,
-      depositAmount: Math.max(0, Number(depositAmount) || 0),
+      depositAmount: Number(depositAmount) || 0,
       dueDate,
-      salesUserId: 1,
+      salesUserId: salesUserId || null,
       splitFromId: slip?.splitFromId ?? null,
       note: note.trim(),
-      lines,
+      lines: lines.map((item) => ({ ...item, serials: normalizedSerials(item.serials) })),
       shortages,
     }
     if (slip) {
@@ -358,12 +446,15 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
       if (window.confirm(prompt)) {
         update(slip.id, input)
         if (confirmImmediately) setStatus(slip.id, 'CONFIRMED')
+        setIsDirty(false)
         navigate(`/exports/${slip.id}`)
       }
       return
     }
+    if (confirmImmediately && !window.confirm('Tạo và xác nhận phiếu xuất này?')) return
     const created = create(input)
     if (confirmImmediately) setStatus(created.id, 'CONFIRMED')
+    setIsDirty(false)
     navigate(`/exports/${created.id}`)
   }
 
@@ -378,7 +469,7 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
           <Link className="export-button export-button-secondary" to="/exports">Quay lại danh sách</Link>
         </div>
 
-        <form className="export-form" onSubmit={submit}>
+        <form className="export-form" onChange={() => setIsDirty(true)} onSubmit={submit}>
           <section className="export-card export-form-card">
             <h2>Thông tin chung</h2>
             <div className="export-form-grid">
@@ -402,8 +493,14 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
                 </select>
               </label>
               <label>
+                <span>Người bán</span>
+                <select onChange={(event) => setSalesUserId(Number(event.target.value))} value={salesUserId}>
+                  {exportSalesUsers.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+                </select>
+              </label>
+              <label>
                 <span>Hạn thanh toán</span>
-                <input onChange={(event) => setDueDate(event.target.value)} type="date" value={dueDate} />
+                <input max="9999-12-31" onChange={(event) => setDueDate(event.target.value)} type="date" value={dueDate} />
               </label>
               <label>
                 <span>Hình thức giao hàng</span>
@@ -415,13 +512,14 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
               {deliveryMethod === 'CARRIER' && (
                 <label>
                   <span>Mã vận đơn</span>
-                  <input onChange={(event) => setTrackingNo(event.target.value)} placeholder="Nhập mã vận đơn" value={trackingNo} />
+                    <input maxLength={100} onChange={(event) => setTrackingNo(event.target.value)} placeholder="Nhập mã vận đơn" value={trackingNo} />
                 </label>
               )}
               <label>
                 <span>VAT</span>
                 <select onChange={(event) => setVatRate(event.target.value)} value={vatRate}>
                   <option value="NONE">Không áp dụng</option>
+                  <option value="0">0%</option>
                   <option value="5">5%</option>
                   <option value="8">8%</option>
                   <option value="10">10%</option>
@@ -429,11 +527,11 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
               </label>
               <label>
                 <span>Tiền cọc</span>
-                <input min="0" onChange={(event) => setDepositAmount(Number(event.target.value))} type="number" value={depositAmount} />
+                <input min="0" onChange={(event) => setDepositAmount(event.target.value)} step="0.01" type="number" value={depositAmount} />
               </label>
               <label className="export-note-field">
                 <span>Ghi chú</span>
-                <textarea onChange={(event) => setNote(event.target.value)} placeholder="Nhập ghi chú…" rows={2} value={note} />
+                <textarea maxLength={2000} onChange={(event) => setNote(event.target.value)} placeholder="Nhập ghi chú…" rows={2} value={note} />
               </label>
             </div>
           </section>
@@ -441,7 +539,10 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
           <section className="export-card export-form-card">
             <div className="export-section-heading">
               <h2>Sản phẩm xuất</h2>
-              <button className="export-button export-button-secondary" onClick={() => setLines((current) => [...current, makeLine(exportProducts[0].id, warehouseId)])} type="button">
+              <button className="export-button export-button-secondary" onClick={() => {
+                setIsDirty(true)
+                setLines((current) => [...current, makeLine(exportProducts[0].id, warehouseId)])
+              }} type="button">
                 ＋ Thêm dòng
               </button>
             </div>
@@ -464,17 +565,20 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
                           aria-label={`Serial dòng ${index + 1}`}
                           disabled={!item.hasSerial}
                           onChange={(event) => setLines((current) => current.map((line, lineIndex) => lineIndex === index
-                            ? { ...line, serials: event.target.value.split(',').map((serial) => serial.trim()).filter(Boolean) }
+                            ? { ...line, serials: event.target.value.split(',') }
                             : line))}
                           placeholder={item.hasSerial ? 'Nhập serial, cách nhau bằng dấu phẩy' : 'Không yêu cầu'}
-                          value={item.serials.join(', ')}
+                          value={item.serials.join(',')}
                         />
                       </td>
                       <td>{item.available}</td>
-                      <td><input aria-label={`Số lượng dòng ${index + 1}`} min="1" onChange={(event) => setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: Number(event.target.value) } : line))} type="number" value={item.qty} /></td>
-                      <td><input aria-label={`Đơn giá dòng ${index + 1}`} min="0" onChange={(event) => setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, unitPrice: Number(event.target.value) } : line))} type="number" value={item.unitPrice} /></td>
-                      <td>{money(item.qty * item.unitPrice)}</td>
-                      <td><button aria-label={`Xóa dòng ${index + 1}`} className="export-icon-button" disabled={lines.length === 1} onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} type="button">×</button></td>
+                      <td><input aria-label={`Số lượng dòng ${index + 1}`} max="2147483647" min="1" onChange={(event) => setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: event.target.value === '' ? 0 : Number(event.target.value) } : line))} step="1" type="number" value={item.qty || ''} /></td>
+                      <td><input aria-label={`Đơn giá dòng ${index + 1}`} min="0" onChange={(event) => setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, unitPrice: event.target.value === '' ? undefined : Number(event.target.value) } : line))} step="0.01" type="number" value={item.unitPrice ?? ''} /></td>
+                      <td>{money(item.qty * priceFor(item))}</td>
+                      <td><button aria-label={`Xóa dòng ${index + 1}`} className="export-icon-button" disabled={lines.length === 1} onClick={() => {
+                        setIsDirty(true)
+                        setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))
+                      }} type="button">×</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -536,11 +640,12 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
 
   const timeline = [
     { label: 'Đã tạo phiếu', at: slip.createdAt, done: true },
-    { label: 'Chờ xác nhận', at: slip.status === 'PENDING' ? slip.createdAt : slip.confirmedAt, done: ['PENDING', 'CONFIRMED', 'EXPORTED'].includes(slip.status) },
-    { label: 'Đã xác nhận', at: slip.confirmedAt, done: ['CONFIRMED', 'EXPORTED'].includes(slip.status) },
-    { label: 'Đã xuất', at: slip.exportedAt, done: slip.status === 'EXPORTED' },
+    { label: 'Chờ xác nhận', at: slip.createdAt, done: true },
+    ...(slip.confirmedAt ? [{ label: 'Đã xác nhận', at: slip.confirmedAt, done: true }] : []),
+    ...(slip.exportedAt ? [{ label: 'Đã xuất', at: slip.exportedAt, done: true }] : []),
     ...(slip.cancelledAt ? [{ label: 'Đã hủy', at: slip.cancelledAt, done: true }] : []),
   ]
+  const canEditOrCancel = slip.paidAmount === 0 && ['PENDING', 'CONFIRMED'].includes(slip.status)
 
   return (
     <AppShell activePath="/exports">
@@ -555,12 +660,15 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
           </div>
           <div className="export-detail-actions">
             <button className="export-button export-button-secondary" onClick={() => window.print()} type="button">In PDF</button>
-            {slip.status === 'PENDING' && <button className="export-button export-button-secondary" onClick={() => navigate(`/exports/${slip.id}/edit`)} type="button">Sửa phiếu</button>}
-            {slip.status === 'PENDING' && <button className="export-button export-button-danger" onClick={() => confirmStatus('CANCELLED', 'Bạn có chắc muốn hủy phiếu xuất này?')} type="button">Hủy phiếu</button>}
+            {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-secondary" disabled={!canEditOrCancel} onClick={() => navigate(`/exports/${slip.id}/edit`)} title={canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi chỉnh sửa.'} type="button">Sửa phiếu</button>}
+            {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-danger" disabled={!canEditOrCancel} onClick={() => confirmStatus('CANCELLED', 'Bạn có chắc muốn hủy phiếu xuất này?')} title={canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>}
             {slip.status === 'PENDING' && <button className="export-button export-button-primary" disabled={!slip.stockReserved} onClick={() => confirmStatus('CONFIRMED', 'Xác nhận phiếu xuất?')} type="button">Xác nhận</button>}
             {slip.status === 'CONFIRMED' && <button className="export-button export-button-primary" onClick={() => confirmStatus('EXPORTED', 'Xác nhận đã xuất hàng khỏi kho?')} type="button">Xuất kho</button>}
           </div>
         </div>
+        {slip.paidAmount > 0 && ['PENDING', 'CONFIRMED'].includes(slip.status) && (
+          <p className="export-payment-warning" role="status">Đã thu tiền. Hoàn tiền trước khi sửa hoặc hủy phiếu.</p>
+        )}
 
         {!slip.stockReserved && slip.status === 'PENDING' && (
           <section className="export-shortage-card">
@@ -592,7 +700,7 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
                 <div><dt>Kho xuất</dt><dd>{slip.warehouseCode} – {slip.warehouseName}</dd></div>
                 <div><dt>Khách hàng</dt><dd>{slip.customerName || '—'}</dd></div>
                 <div><dt>Loại xuất</dt><dd>{typeNames[slip.exportType]}</dd></div>
-                <div><dt>Người bán</dt><dd>{slip.createdBy}</dd></div>
+                <div><dt>Người bán</dt><dd>{salesUserName(slip.salesUserId)}</dd></div>
                 <div><dt>Ngày tạo</dt><dd>{dateTime(slip.createdAt)}</dd></div>
                 <div><dt>Hạn thanh toán</dt><dd>{slip.dueDate || '—'}</dd></div>
                 <div><dt>Hình thức giao hàng</dt><dd>{slip.deliveryMethod === 'PICKUP' ? 'Nhận tại kho' : 'Đơn vị vận chuyển'}</dd></div>
@@ -611,8 +719,8 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
                       <td><strong>{item.productName}</strong><small>{item.productCode}</small></td>
                       <td>{item.serials.length ? item.serials.join(', ') : '—'}</td>
                       <td>{item.qty} {item.unit}</td>
-                      <td>{money(item.unitPrice)}</td>
-                      <td>{money(item.qty * item.unitPrice)}</td>
+                      <td>{money(priceFor(item))}</td>
+                      <td>{money(item.qty * priceFor(item))}</td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -650,7 +758,9 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
               <dl className="export-summary">
                 <div><dt>Thanh toán</dt><dd>{paymentNames[slip.paymentStatus]}</dd></div>
                 <div><dt>Tiền cọc</dt><dd>{money(slip.depositAmount)}</dd></div>
-                <div><dt>Giữ hàng</dt><dd>{slip.stockReserved ? 'Đã giữ' : 'Chưa giữ đủ'}</dd></div>
+                {['PENDING', 'CONFIRMED'].includes(slip.status) && (
+                  <div><dt>Giữ hàng</dt><dd>{slip.stockReserved ? 'Đã giữ' : 'Chưa giữ đủ'}</dd></div>
+                )}
               </dl>
             </section>
           </aside>

@@ -18,9 +18,10 @@ npm run dev
 - `/catalog/suppliers`
 - `/catalog/customers`
 - `/receipts` — receipt list, draft creation/editing, details, confirm/cancel
+- `/exports` — export slip list, create/edit, detail, and status actions
 - `/admin/users` — user and warehouse-permission management screens
 
-Catalog, receipt, and user-management screens currently use local sample data.
+Catalog, receipt, export, and user-management screens currently use local sample data.
 Changes only update the current browser session; API integration is not connected yet.
 
 ## Validation

@@ -62,6 +62,19 @@ function ReceiptPage({ mode }: ReceiptPageProps) {
         </AppShell>
       )
     }
+    if (receipt && receipt.paidAmount > 0) {
+      return (
+        <AppShell activePath="/receipts">
+          <div className="receipt-page">
+            <div className="receipt-not-found">
+              <h1>Không thể sửa phiếu nhập</h1>
+              <p>Phiếu đã có thanh toán. Cần hoàn tiền trước khi chỉnh sửa.</p>
+              <Link className="receipt-button receipt-button-primary" to={`/receipts/${receipt.id}`}>Xem chi tiết</Link>
+            </div>
+          </div>
+        </AppShell>
+      )
+    }
     return <ReceiptFormPage key={receipt?.id ?? 'new'} receipt={receipt} />
   }
   if (!receipt) {
@@ -506,7 +519,7 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
           <div className="receipt-form-actions">
             <Link className="receipt-button receipt-button-secondary" to="/receipts">Hủy</Link>
             <button className="receipt-button receipt-button-secondary" type="submit" value="draft">{receipt?.status === 'CONFIRMED' ? 'Lưu thay đổi' : 'Lưu nháp'}</button>
-            <button className="receipt-button receipt-button-primary" type="submit" value="confirm">{receipt?.status === 'CONFIRMED' ? 'Lưu & xác nhận' : 'Xác nhận nhập'}</button>
+            {receipt?.status !== 'CONFIRMED' && <button className="receipt-button receipt-button-primary" type="submit" value="confirm">Xác nhận nhập</button>}
           </div>
         </form>
       </div>
@@ -532,6 +545,7 @@ function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
   const navigate = useNavigate()
   const confirmed = receipt.status === 'CONFIRMED'
   const cancelled = receipt.status === 'CANCELLED'
+  const canEditOrCancel = receipt.paidAmount === 0 && !cancelled
   return (
     <AppShell activePath="/receipts">
       <div className="receipt-page">
@@ -550,11 +564,11 @@ function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
                 if (window.confirm(message)) {
                   setStatus(receipt.id, 'CANCELLED')
                 }
-              }} type="button">Hủy phiếu</button>
+              }} disabled={!canEditOrCancel} title={canEditOrCancel ? undefined : 'Phiếu đã có thanh toán; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>
             )}
             {!cancelled && (
               <>
-                <button className="receipt-button receipt-button-secondary" onClick={() => navigate(`/receipts/${receipt.id}/edit`)} type="button">Sửa</button>
+                <button className="receipt-button receipt-button-secondary" disabled={!canEditOrCancel} onClick={() => navigate(`/receipts/${receipt.id}/edit`)} title={canEditOrCancel ? undefined : 'Phiếu đã có thanh toán; cần hoàn tiền trước khi chỉnh sửa.'} type="button">Sửa</button>
                 {!confirmed && <button className="receipt-button receipt-button-primary" onClick={() => {
                   if (window.confirm('Xác nhận nhập kho? Hành động này sẽ cập nhật tồn kho.')) {
                     setStatus(receipt.id, 'CONFIRMED')
@@ -564,6 +578,11 @@ function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
             )}
           </div>
         </div>
+        {receipt.paidAmount > 0 && !cancelled && (
+          <div className="receipt-edit-warning" role="note">
+            Phiếu đã có thanh toán. Hoàn tiền trước khi chỉnh sửa hoặc hủy.
+          </div>
+        )}
 
         <section className="receipt-detail-grid">
           <div className="receipt-detail-main">

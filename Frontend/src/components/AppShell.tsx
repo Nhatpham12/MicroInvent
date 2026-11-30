@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import type { ReactNode } from 'react'
+import { mockSessionUser } from '../features/auth/mockSession'
 import './AppShell.css'
 
 const navigation = [
@@ -45,7 +46,7 @@ export function AppShell({ activePath, children }: AppShellProps) {
           <span className="header-divider" />
           <button className="profile-button" type="button">
             <span className="profile-avatar">NA</span>
-            <span className="profile-name">Nguyễn An</span>
+            <span className="profile-name">{mockSessionUser.displayName}</span>
             <span className="profile-chevron">⌄</span>
           </button>
         </div>

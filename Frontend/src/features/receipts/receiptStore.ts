@@ -184,7 +184,7 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
     const totals = calculateTotals(input.lines, input.vatRate)
     set((state) => ({
       receipts: state.receipts.map((receipt) =>
-        receipt.id === id && receipt.status !== 'CANCELLED'
+        receipt.id === id && receipt.status !== 'CANCELLED' && receipt.paidAmount === 0
           ? { ...receipt, ...input, ...totals }
           : receipt,
       ),
@@ -193,7 +193,7 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
   setStatus: (id, status) => {
     set((state) => ({
       receipts: state.receipts.map((receipt) =>
-        receipt.id === id
+        receipt.id === id && (status !== 'CANCELLED' || receipt.paidAmount === 0)
           ? {
               ...receipt,
               status,

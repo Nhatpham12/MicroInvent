@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
+import { mockSessionUser } from '../auth/mockSession'
 import './UsersPage.css'
 
 type UserRole = 'ADMIN' | 'MANAGER' | 'ACCOUNTANT' | 'STOREKEEPER' | 'SALES'
@@ -26,7 +27,6 @@ const roleLabels: Record<UserRole, string> = {
 }
 const roles = Object.keys(roleLabels) as UserRole[]
 const warehouseCodes = ['HN01', 'HCM01', 'DN01']
-const currentUsername = 'admin'
 const allWarehouseRoles: UserRole[] = ['ADMIN', 'MANAGER', 'ACCOUNTANT']
 const initialUsers: User[] = [
   { id: 1, username: 'admin', fullName: 'Nguyễn Văn An', email: 'an@example.com', phone: '+84901234567', role: 'ADMIN', defaultWarehouse: 'HN01', active: true, warehouses: warehouseCodes.map((code) => ({ code, access: true, write: true })) },
@@ -61,6 +61,7 @@ function UsersPage() {
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all')
   const [editing, setEditing] = useState<User | null>(null)
   const [feedback, setFeedback] = useState('')
+  const isEditingCurrentUser = editing?.id === mockSessionUser.id
 
   const filteredUsers = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('vi')
@@ -72,7 +73,7 @@ function UsersPage() {
   }, [query, roleFilter, users, warehouseFilter])
 
   function toggleActive(user: User) {
-    if (user.username === currentUsername) return
+    if (user.id === mockSessionUser.id) return
     if (user.active && !window.confirm(`Tạm ngưng ${user.username}? Thao tác này sẽ thu hồi các phiên đăng nhập của họ.`)) return
     setUsers((current) => current.map((item) => item.id === user.id ? { ...item, active: !item.active } : item))
     setFeedback(`Đã ${user.active ? 'tạm ngưng' : 'kích hoạt'} tài khoản ${user.username}.`)
@@ -87,7 +88,7 @@ function UsersPage() {
     const email = String(formData.get('email') ?? '').trim()
     const phone = String(formData.get('phone') ?? '').trim()
     const password = String(formData.get('password') ?? '')
-    const roleValue = String(formData.get('role') ?? '')
+    const roleValue = String(formData.get('role') ?? (editing.id === mockSessionUser.id ? editing.role : ''))
     const role = roles.find((item) => item === roleValue)
     const defaultWarehouse = String(formData.get('defaultWarehouse') ?? '')
     if (!username || !fullName || !email || !role) {
@@ -216,9 +217,9 @@ function UsersPage() {
                         }} type="button">Sửa</button>
                         <button
                           className="users-text-button"
-                          disabled={user.username === currentUsername}
+                          disabled={user.id === mockSessionUser.id}
                           onClick={() => toggleActive(user)}
-                          title={user.username === currentUsername ? 'Không thể tự vô hiệu hóa tài khoản đang đăng nhập.' : undefined}
+                          title={user.id === mockSessionUser.id ? 'Không thể tự vô hiệu hóa tài khoản đang đăng nhập.' : undefined}
                           type="button"
                         >{user.active ? 'Tạm ngưng' : 'Kích hoạt'}</button>
                       </div>
@@ -251,7 +252,7 @@ function UsersPage() {
                   <label htmlFor="user-phone">Số điện thoại<input aria-label="Số điện thoại" defaultValue={editing.phone} id="user-phone" maxLength={20} name="phone" type="tel" /></label>
                   {editing.id < 0 && <label htmlFor="user-password">Mật khẩu khởi tạo <b>*</b><input aria-label="Mật khẩu khởi tạo" autoComplete="new-password" id="user-password" maxLength={100} minLength={8} name="password" required type="password" /><small>8–100 ký tự, gồm cả chữ và số.</small></label>}
                   <label>Vai trò <b>*</b>
-                    <select aria-label="Vai trò" onChange={(event) => {
+                    <select aria-label="Vai trò" disabled={isEditingCurrentUser} onChange={(event) => {
                       const role = roles.find((item) => item === event.target.value)
                       if (role) setEditing((current) => current ? {
                         ...current,
@@ -265,6 +266,7 @@ function UsersPage() {
                       {roles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
                     </select>
                   </label>
+                  {isEditingCurrentUser && <p className="users-all-warehouses">Không thể tự thay đổi vai trò của tài khoản đang đăng nhập.</p>}
                   <label htmlFor="user-default-warehouse">Kho mặc định
                     <select aria-label="Kho mặc định" id="user-default-warehouse" onChange={(event) => setEditing((current) => current ? { ...current, defaultWarehouse: event.target.value } : current)} value={editing.defaultWarehouse} name="defaultWarehouse">
                       <option value="">Chưa chọn</option>

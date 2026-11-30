@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
 import { receiptWarehouses } from '../receipts/receiptStore'
 
@@ -14,7 +15,7 @@ export type ExportLine = {
   unit: string
   hasSerial: boolean
   qty: number
-  unitPrice: number
+  unitPrice?: number
   serials: string[]
   available: number
 }
@@ -89,7 +90,7 @@ export type ExportInput = Omit<
 const products = catalogConfigs.products.seed
 const customers = catalogConfigs.customers.seed
 
-function line(productIndex: number, qty: number, unitPrice: number, available: number, serials: string[] = []): ExportLine {
+function line(productIndex: number, qty: number, unitPrice: number | undefined, available: number, serials: string[] = []): ExportLine {
   const product = products[productIndex]
   return {
     productId: product.id,
@@ -298,7 +299,10 @@ const initialExports: ExportSlip[] = [
 ]
 
 function calculateTotals(lines: ExportLine[], vatRate: string) {
-  const subtotal = lines.reduce((sum, item) => sum + item.qty * item.unitPrice, 0)
+  const subtotal = lines.reduce((sum, item) => {
+    const defaultPrice = products.find((product) => product.id === item.productId)?.defaultPriceOut
+    return sum + item.qty * (item.unitPrice ?? Number(defaultPrice ?? 0))
+  }, 0)
   const rate = vatRate === 'NONE' ? 0 : Number(vatRate)
   const vatAmount = Math.round(subtotal * rate) / 100
   return { subtotal, vatAmount, totalAmount: subtotal + vatAmount }
@@ -341,13 +345,18 @@ export const useExportStore = create<ExportStore>((set, get) => ({
     const totals = calculateTotals(input.lines, input.vatRate)
     set((state) => ({
       slips: state.slips.map((slip) =>
-        slip.id === id && slip.status !== 'EXPORTED' && slip.status !== 'CANCELLED'
+        slip.id === id &&
+        slip.status !== 'EXPORTED' &&
+        slip.status !== 'CANCELLED' &&
+        slip.paidAmount === 0
           ? {
               ...slip,
               ...input,
               ...totals,
               status: 'PENDING',
               stockReserved: input.shortages.length === 0,
+              confirmedAt: null,
+              confirmedBy: '',
             }
           : slip,
       ),
@@ -357,12 +366,17 @@ export const useExportStore = create<ExportStore>((set, get) => ({
     const now = new Date().toISOString()
     set((state) => ({
       slips: state.slips.map((slip) =>
-        slip.id === id
+        slip.id === id &&
+        (status !== 'CANCELLED' || (slip.status !== 'EXPORTED' && slip.paidAmount === 0)) &&
+        (status !== 'CONFIRMED' || (slip.status === 'PENDING' && slip.stockReserved)) &&
+        (status !== 'EXPORTED' || slip.status === 'CONFIRMED')
           ? {
               ...slip,
               status,
               confirmedAt: status === 'CONFIRMED' ? now : slip.confirmedAt,
+              confirmedBy: status === 'CONFIRMED' ? 'Nguyễn An' : slip.confirmedBy,
               exportedAt: status === 'EXPORTED' ? now : slip.exportedAt,
+              exportedBy: status === 'EXPORTED' ? 'Nguyễn An' : slip.exportedBy,
               cancelledAt: status === 'CANCELLED' ? now : slip.cancelledAt,
               stockReserved: status === 'EXPORTED' || status === 'CANCELLED' ? false : slip.stockReserved,
             }
@@ -378,6 +392,12 @@ export const exportPartners = customers.map((customer) => ({
   id: customer.id,
   name: String(customer.name),
 }))
+
+export const exportSalesUsers = [
+  { id: mockSessionUser.id, name: mockSessionUser.fullName },
+  { id: 2, name: 'Trần Thị Bình' },
+  { id: 3, name: 'Lê Quốc Cường' },
+]
 
 export const exportProducts: {
   id: number
