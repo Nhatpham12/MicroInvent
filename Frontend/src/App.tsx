@@ -3,6 +3,9 @@ import CatalogPage from './features/catalog/CatalogPage'
 import AuthPage from './features/auth/AuthPage'
 import ReceiptPage from './features/receipts/ReceiptPage'
 import ExportPage from './features/exports/ExportPage'
+import SalesReturnPage from './features/sales-returns/SalesReturnPage'
+import StocktakePage from './features/stocktakes/StocktakePage'
+import PaymentsPage from './features/payments/PaymentsPage'
 import UsersPage from './features/users/UsersPage'
 
 function App() {
@@ -20,6 +23,9 @@ function App() {
         <Route path="/exports/new" element={<ExportPage mode="form" />} />
         <Route path="/exports/:id/edit" element={<ExportPage mode="form" />} />
         <Route path="/exports/:id" element={<ExportPage mode="detail" />} />
+        <Route path="/sales-returns" element={<SalesReturnPage />} />
+        <Route path="/stocktakes" element={<StocktakePage />} />
+        <Route path="/payments" element={<PaymentsPage />} />
         <Route path="/admin/users" element={<UsersPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
