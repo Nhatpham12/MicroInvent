@@ -75,7 +75,7 @@ class DebtServiceTest {
             LocalDate due, String total, String paid, String deposit) {
         return new SalesDocumentDao.SlipRow(id, "PXK-" + id, "SALE", 1, customerId, customer("KH" + customerId, name),
                 "EXPORTED", exported.atTime(10, 0), new BigDecimal(total), new BigDecimal(deposit),
-                new BigDecimal(paid), "PARTIAL", due, BigDecimal.ZERO);
+                new BigDecimal(paid), "PARTIAL", due, BigDecimal.ZERO, exported.atTime(9, 0));
     }
 
     @Test
@@ -162,8 +162,9 @@ class DebtServiceTest {
         assertThat(retail.customerId()).isNull();
         assertThat(retail.customerName()).isEqualTo(DebtService.RETAIL_NAME);
         assertThat(retail.outstanding()).isEqualByComparingTo("800");
-        assertThat(service.overdue(null, null, 30, 0, 20).content())
-                .extracting(OverdueDebtResponse::slipId).containsExactly(1);
+        List<OverdueDebtResponse> overdue = service.overdue(null, null, 30, 0, 20).content();
+        assertThat(overdue).extracting(OverdueDebtResponse::slipId).containsExactly(1);
+        assertThat(overdue.get(0).customerName()).isEqualTo(DebtService.RETAIL_NAME);
     }
 
     @Test
@@ -183,7 +184,7 @@ class DebtServiceTest {
     private static ProcurementClient.ReceiptInfo receipt(int id, int supplierId, int warehouseId, String total) {
         return new ProcurementClient.ReceiptInfo(id, "PNK-" + id, warehouseId, "SUPPLIER", supplierId,
                 "NCC" + supplierId, "NCC số " + supplierId, "CONFIRMED", LocalDateTime.of(2026, 11, id, 8, 0),
-                new BigDecimal(total), BigDecimal.ZERO, "UNPAID");
+                new BigDecimal(total), BigDecimal.ZERO, "UNPAID", null);
     }
 
     private static Payment pay(int receiptId, Payment.Direction dir, String amount) {

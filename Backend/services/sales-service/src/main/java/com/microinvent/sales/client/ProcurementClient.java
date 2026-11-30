@@ -31,7 +31,7 @@ public interface ProcurementClient {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record ReceiptInfo(Integer id, String code, Integer warehouseId, String sourceType, Integer supplierId,
             String supplierCode, String supplierName, String status, LocalDateTime receiptDate,
-            BigDecimal totalAmount, BigDecimal paidAmount, String paymentStatus) {
+            BigDecimal totalAmount, BigDecimal paidAmount, String paymentStatus, LocalDateTime createdAt) {
     }
 
     /** Tổng đã trả (tính từ sổ payments lúc gửi) + version tăng dần: procurement bỏ qua bản cũ đến muộn. */

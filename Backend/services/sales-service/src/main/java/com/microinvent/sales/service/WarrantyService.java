@@ -29,8 +29,14 @@ import org.springframework.util.StringUtils;
 @Service
 public class WarrantyService {
 
-    /** Ký tự không dùng được trong serial: phá đường dẫn khi tra inventory (/stocks/serials/{serial}). */
-    private static final Pattern BAD_SERIAL = Pattern.compile("[\\\\/;%?#\\s]");
+    /** Serial tối đa như phiếu nhập / xuất (VARCHAR 255). */
+    static final int MAX_SERIAL = 255;
+
+    /**
+     * Ký tự không đưa vào đường dẫn /stocks/serials/{serial} của inventory được (Tomcat từ chối / cắt đường dẫn).
+     * Serial có các ký tự này vẫn tra lịch sử bán trong DB, chỉ bỏ phần vị trí hiện tại.
+     */
+    private static final Pattern PATH_UNSAFE = Pattern.compile("[\\\\/;%?#\\s]");
 
     private static final Logger log = LoggerFactory.getLogger(WarrantyService.class);
     static final int PRODUCT_LIMIT = 50;
@@ -60,9 +66,9 @@ public class WarrantyService {
         LocalDate today = LocalDate.now(clock);
         if (bySerial) {
             String s = serial.trim();
-            if (s.length() > 100 || BAD_SERIAL.matcher(s).find()) {
+            if (s.length() > MAX_SERIAL) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
-                        Map.of("serial", "Serial tối đa 100 ký tự, không chứa khoảng trắng và các ký tự \\ / ; % ? #"));
+                        Map.of("serial", "Serial tối đa " + MAX_SERIAL + " ký tự"));
             }
             List<WarrantyLookupResponse.Sale> sales = toSales(documents.soldLinesBySerial(s), today, s);
             return new WarrantyLookupResponse(s, null, today, sales, currentLocation(s));
@@ -94,6 +100,9 @@ public class WarrantyService {
 
     /** Vị trí serial ở inventory-service; 404 = không có trong kho; lỗi khác không làm hỏng tra cứu. */
     WarrantyLookupResponse.CurrentLocation currentLocation(String serial) {
+        if (PATH_UNSAFE.matcher(serial).find()) {
+            return WarrantyLookupResponse.CurrentLocation.UNAVAILABLE;
+        }
         JsonNode data;
         try {
             JsonNode res = stock.bySerial(serial);
