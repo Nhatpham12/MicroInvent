@@ -15,6 +15,8 @@ const navigation = [
   { label: 'Thuê / mượn', icon: '◷', to: '/rentals', enabled: false },
   { label: 'Kiểm kê', icon: '☷', to: '/stocktakes', enabled: false },
   { label: 'Báo cáo', icon: '▥', to: '/reports', enabled: false },
+  { label: 'Nhật ký thao tác', icon: '☰', to: '/admin/audit-logs', enabled: true },
+  { label: 'Sao lưu dữ liệu', icon: '⛁', to: '/admin/backups', enabled: true },
 ]
 
 type AppShellProps = {
