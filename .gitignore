@@ -25,6 +25,7 @@ desktop.ini
 .env
 .env.*
 !.env.example
+!.env.prod.example
 *.pem
 *.key
 
@@ -64,3 +65,6 @@ mysql-data/
 graphify-out/
 .code-review-graph/
 .claude/settings.local.json
+
+### Python ###
+__pycache__/

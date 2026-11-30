@@ -24,6 +24,9 @@ public interface UserRepository extends JpaRepository<User, Integer> {
 
     boolean existsByEmailIgnoreCase(String email);
 
+    /** Đã có tài khoản thuộc vai trò này chưa (kể cả đang khóa) – dùng cho AdminBootstrap. */
+    boolean existsByRole_Code(String roleCode);
+
     boolean existsByEmailIgnoreCaseAndIdNot(String email, Integer id);
 
     /**
