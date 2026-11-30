@@ -2,13 +2,24 @@ package com.microinvent.report.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.microinvent.common.context.UserContext;
+import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.event.DomainEvent;
+import com.microinvent.report.config.ReportTime;
+import jakarta.servlet.http.HttpServletRequest;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
  * Ghi audit_logs từ event audit.log. Chống xử lý trùng bằng bảng processed_events (INSERT IGNORE theo eventId)
@@ -20,12 +31,54 @@ public class AuditLogWriter {
     static final int MAX_ACTION = 60;
     static final int MAX_ENTITY = 60;
 
+    private static final Logger log = LoggerFactory.getLogger(AuditLogWriter.class);
+
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
-    public AuditLogWriter(JdbcTemplate jdbc, ObjectMapper objectMapper) {
+    @Autowired
+    public AuditLogWriter(JdbcTemplate jdbc, ObjectMapper objectMapper, Clock clock) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
+        this.clock = clock;
+    }
+
+    AuditLogWriter(JdbcTemplate jdbc, ObjectMapper objectMapper) {
+        this(jdbc, objectMapper, Clock.system(ReportTime.ZONE));
+    }
+
+    /**
+     * Ghi nhật ký cho thao tác của chính report-service (xuất file, backup) – ghi thẳng vào audit_logs của tenant
+     * hiện tại, không qua RabbitMQ. Lỗi ghi nhật ký không làm hỏng thao tác chính.
+     */
+    public void recordLocal(String action, String entity, String entityId, Object after) {
+        UserContext user = UserContextHolder.get();
+        try {
+            jdbc.update("""
+                    INSERT INTO audit_logs (user_id, username, warehouse_id, service, action, entity, entity_id,
+                                            before_data, after_data, ip_address, created_at)
+                    VALUES (?, ?, NULL, 'report-service', ?, ?, ?, NULL, ?, ?, ?)
+                    """,
+                    user.userId() == null ? null : user.userId().intValue(), truncate(user.username(), 50),
+                    truncate(action, MAX_ACTION), truncate(entity, MAX_ENTITY), truncate(entityId, 50), json(after),
+                    truncate(clientIp(), 45), Timestamp.valueOf(LocalDateTime.now(clock)));
+        } catch (RuntimeException ex) {
+            log.warn("Không ghi được nhật ký {} {} {}: {}", action, entity, entityId, ex.toString());
+        }
+    }
+
+    /** IP client: gateway gửi X-Forwarded-For; không có request (job nền) thì null. */
+    private static String clientIp() {
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
+            return null;
+        }
+        HttpServletRequest req = attrs.getRequest();
+        String forwarded = req.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        return req.getRemoteAddr();
     }
 
     /** @return false nếu event đã xử lý trước đó (bỏ qua) */
