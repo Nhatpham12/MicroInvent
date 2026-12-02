@@ -1,0 +1,255 @@
+# rental-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 02/12/2026 – bản cuối W10 (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/rental (qua gateway), đổi servers về gateway.
+# Phụ trách: Quân.
+openapi: 3.1.0
+info:
+  title: MicroInvent – rental-service
+  version: v1
+servers:
+- url: http://localhost:8080
+  description: api-gateway
+security:
+- bearerAuth: []
+paths:
+  /internal/rentals/report:
+    get:
+      tags:
+      - Internal – báo cáo cho thuê
+      summary: Hợp đồng thuê / mượn (không tính đã hủy) kèm dòng hàng, tình trạng trả và tiền chưa thu. warehouseIds = kho
+        xuất trong phạm vi người xem (bỏ trống = mọi kho); from / to lọc theo ngày bắt đầu
+      operationId: report
+      parameters:
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: rentalType
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - RETURNED
+          - NOT_RETURNED
+          - OVERDUE
+      - name: unpaidOnly
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 1000
+          maximum: 5000
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListContract'
+  /internal/alerts:
+    get:
+      tags:
+      - Internal – cảnh báo
+      summary: Hợp đồng thuê / mượn sắp hết hạn hoặc quá hạn chưa trả
+      operationId: alerts
+      parameters:
+      - name: dueWarningDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 7
+          maximum: 365
+          minimum: 0
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListAlertCandidate'
+  /health:
+    get:
+      tags:
+      - health-controller
+      operationId: health
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseMapStringObject'
+components:
+  schemas:
+    ApiError:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details: {}
+    ApiResponseListContract:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contract'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    Contract:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        rentalType:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        customerName:
+          type: string
+        startDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        status:
+          type: string
+        state:
+          type: string
+          enum:
+          - RETURNED
+          - NOT_RETURNED
+          - OVERDUE
+        overdueDays:
+          type: integer
+          format: int64
+        depositAmount:
+          type: number
+        totalRent:
+          type: number
+        penaltyAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        paymentStatus:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+    Item:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int32
+        productCode:
+          type: string
+        productName:
+          type: string
+        qty:
+          type: integer
+          format: int32
+        returnedQty:
+          type: integer
+          format: int32
+        dailyRate:
+          type: number
+    AlertCandidate:
+      type: object
+      properties:
+        type:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        refType:
+          type: string
+        refId:
+          type: integer
+          format: int32
+        productId:
+          type: integer
+          format: int32
+        title:
+          type: string
+        message:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+    ApiResponseListAlertCandidate:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertCandidate'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    ApiResponseMapStringObject:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          additionalProperties: {}
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
