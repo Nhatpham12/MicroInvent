@@ -14,6 +14,8 @@ const warehouses = [
 ]
 const samples: Array<Pick<AuditLog, 'service' | 'action' | 'entity'> & { withWarehouse: boolean }> = [
   { service: 'identity-service', action: 'LOGIN', entity: 'USER', withWarehouse: false },
+  { service: 'identity-service', action: 'LOCK', entity: 'USER', withWarehouse: false },
+  { service: 'sales-service', action: 'PAYMENT_IN', entity: 'PAYMENT', withWarehouse: true },
   { service: 'catalog-service', action: 'UPDATE', entity: 'PRODUCT', withWarehouse: false },
   { service: 'procurement-service', action: 'CREATE', entity: 'RECEIPT', withWarehouse: true },
   { service: 'procurement-service', action: 'CONFIRM', entity: 'RECEIPT', withWarehouse: true },

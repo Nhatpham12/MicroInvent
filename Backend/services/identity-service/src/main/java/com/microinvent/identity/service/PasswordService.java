@@ -49,15 +49,17 @@ public class PasswordService {
     private final PasswordEncoder passwordEncoder;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final IdentityAudit audit;
 
     public PasswordService(UserRepository users, PasswordOtpRepository otps, RefreshTokenRepository refreshTokens,
-            PasswordEncoder passwordEncoder, ApplicationEventPublisher events, Clock clock) {
+            PasswordEncoder passwordEncoder, ApplicationEventPublisher events, Clock clock, IdentityAudit audit) {
         this.users = users;
         this.otps = otps;
         this.refreshTokens = refreshTokens;
         this.passwordEncoder = passwordEncoder;
         this.events = events;
         this.clock = clock;
+        this.audit = audit;
     }
 
     public void forgotPassword(String email) {
@@ -124,6 +126,7 @@ public class PasswordService {
         User user = users.findById(o.getUserId()).filter(User::isActive)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESET_TOKEN_INVALID));
         setPassword(user, newPassword, now);
+        audit.recordAs(user.getId(), user.getUsername(), "RESET_PASSWORD", user.getId(), null, null);
     }
 
     public void changePassword(Integer userId, String currentPassword, String newPassword) {
@@ -136,11 +139,14 @@ public class PasswordService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Mật khẩu mới phải khác mật khẩu hiện tại");
         }
         setPassword(user, newPassword, LocalDateTime.now(clock));
+        audit.record("CHANGE_PASSWORD", IdentityAudit.USER, user.getId(), null, null);
     }
 
     /** Admin đặt lại mật khẩu cho người dùng khác (không cần mật khẩu cũ). */
     public void adminResetPassword(User user, String newPassword) {
         setPassword(user, newPassword, LocalDateTime.now(clock));
+        audit.record("ADMIN_RESET_PASSWORD", IdentityAudit.USER, user.getId(), null,
+                IdentityAudit.snapshot("username", user.getUsername()));
     }
 
     private void setPassword(User user, String rawPassword, LocalDateTime now) {
