@@ -12,9 +12,11 @@ const navigation = [
   { label: 'Danh mục kho', icon: '▧', to: '/warehouses', enabled: false },
   { label: 'Phiếu nhập', icon: '↓', to: '/receipts', enabled: true },
   { label: 'Phiếu xuất', icon: '↑', to: '/exports', enabled: true },
+  { label: 'Đổi / trả hàng', icon: '↔', to: '/sales-returns', enabled: true },
   { label: 'Chuyển kho', icon: '⇄', to: '/transfers', enabled: false },
   { label: 'Thuê / mượn', icon: '◷', to: '/rentals', enabled: false },
-  { label: 'Kiểm kê', icon: '☷', to: '/stocktakes', enabled: false },
+  { label: 'Kiểm kê', icon: '☷', to: '/stocktakes', enabled: true },
+  { label: 'Thanh toán & công nợ', icon: '₫', to: '/payments', enabled: true },
   { label: 'Báo cáo', icon: '▥', to: '/reports', enabled: false },
   { label: 'Người dùng & quyền', icon: '♙', to: '/admin/users', enabled: true },
 ]
