@@ -11,6 +11,18 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  cloud:
+    openfeign:
+      client:
+        config:
+          # Mặc định đọc 60s: inventory / catalog chậm thì request (và khóa phiếu, khóa số phiếu) treo theo.
+          # Giữ hàng hết thời gian chờ → ExportSlipService đợi inventory xong (≤ 10s) rồi nhả.
+          inventoryClient:
+            connect-timeout: 2000
+            read-timeout: 10000
+          catalogClient:
+            connect-timeout: 2000
+            read-timeout: 5000
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}

@@ -36,9 +36,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 /**
@@ -68,13 +71,17 @@ public class ExportSlipService {
     private final InventoryClient inventory;
     private final CatalogClient catalog;
     private final OutboxWriter outbox;
+    /** Transaction riêng sau khi transaction chính rollback (đánh dấu phiếu mất hàng giữ). */
+    private final TransactionTemplate afterRollbackTx;
 
     public ExportSlipService(ExportSlipRepository slips, InventoryClient inventory, CatalogClient catalog,
-            OutboxWriter outbox) {
+            OutboxWriter outbox, PlatformTransactionManager txManager) {
         this.slips = slips;
         this.inventory = inventory;
         this.catalog = catalog;
         this.outbox = outbox;
+        this.afterRollbackTx = new TransactionTemplate(txManager);
+        this.afterRollbackTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     // ------------------------------------------------------------------ tra cứu
@@ -134,11 +141,18 @@ public class ExportSlipService {
         ExportSlip s = new ExportSlip();
         s.setCreatedBy(currentUserId());
         apply(s, req);
-        // Lấy số phiếu sau khi gọi catalog: dòng doc_sequences bị khóa tới hết transaction
-        s.setCode(nextCode(LocalDate.now().getYear()));
+        s.setCode(tempCode());
         slips.saveAndFlush(s); // cần id phiếu làm refId khi giữ hàng
         releaseOnRollback(s.getId());
-        return ExportSlipResponse.of(s, true, reserve(s));
+        ExportSlipResponse.ReserveOutcome outcome = reserve(s);
+        // Số phiếu lấy sau cùng: dòng doc_sequences khóa tới hết transaction, không khóa trong lúc gọi inventory
+        s.setCode(nextCode(LocalDate.now().getYear()));
+        return ExportSlipResponse.of(s, true, outcome);
+    }
+
+    /** Mã tạm (≤ 30 ký tự, duy nhất) để lưu phiếu lấy id trước khi giữ hàng; thay bằng số thật trước khi commit. */
+    private static String tempCode() {
+        return "TMP" + UUID.randomUUID().toString().replace("-", "").substring(0, 27);
     }
 
     /**
@@ -179,6 +193,10 @@ public class ExportSlipService {
         checkAccess(req.warehouseId());
         boolean wasReserved = s.isStockReserved();
         InventoryClient.ReserveRequest before = reserveRequest(s);
+        if (wasReserved) {
+            // Kho đang kiểm kê / ngừng hoạt động: nhả được nhưng không giữ lại được → chặn trước khi nhả
+            requireWritable(new HashSet<>(List.of(s.getWarehouseId(), req.warehouseId()))); // 2 kho có thể trùng
+        }
 
         apply(s, req);
         s.setStatus(ExportSlip.Status.PENDING);
@@ -193,23 +211,68 @@ public class ExportSlipService {
             return ExportSlipResponse.of(s, true, reserve(s));
         } catch (BusinessException ex) {
             if (wasReserved) {
-                restore(id, before, ex); // trả hàng giữ về như cũ
+                throw restore(id, before, ex); // trả hàng giữ về như cũ
             }
             throw ex;
         }
     }
 
     /**
-     * Giữ lại hàng theo dòng cũ sau khi sửa / tách lỗi. Giữ lại cũng lỗi thì không che lỗi gốc: ghi log, đính kèm
-     * vào lỗi gốc; phiếu vẫn ghi đã giữ nhưng inventory không còn giữ → bấm "Xuất" nhận 409, sửa phiếu lại để giữ.
+     * Kho còn giữ / nhả hàng được (đang hoạt động, không khóa kiểm kê). Kiểm trước khi nhả hàng của phiếu đã giữ:
+     * inventory cho nhả cả khi kho khóa nhưng không cho giữ lại, phiếu sẽ mất hàng giữ.
      */
-    private void restore(Integer id, InventoryClient.ReserveRequest before, BusinessException cause) {
+    private void requireWritable(Set<Integer> warehouseIds) {
+        for (Integer wid : new java.util.TreeSet<>(warehouseIds)) {
+            JsonNode w = downstream(() -> inventory.warehouse(wid)).path("data");
+            String name = w.path("code").asText(String.valueOf(wid));
+            if (w.path("isStocktakeLocked").asBoolean()) {
+                throw new BusinessException(ErrorCode.CONFLICT, "Kho " + name
+                        + " đang khóa giao dịch để kiểm kê, chưa sửa / tách được phiếu đang giữ hàng");
+            }
+            if (!"ACTIVE".equals(w.path("status").asText())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "Kho " + name + " không ở trạng thái hoạt động");
+            }
+        }
+    }
+
+    /**
+     * Giữ lại hàng theo dòng cũ sau khi sửa / tách lỗi; trả lỗi để ném. Giữ lại cũng lỗi (kho vừa khóa kiểm kê…) thì
+     * phiếu đã mất hàng giữ: sau khi transaction rollback, đánh dấu phiếu về chờ xác nhận, chưa giữ (transaction
+     * riêng) để không xác nhận / xuất được, và báo rõ cho người dùng.
+     */
+    private BusinessException restore(Integer id, InventoryClient.ReserveRequest before, BusinessException cause) {
         try {
             downstream(() -> inventory.reserve(key(id, "restore"), before));
+            return cause;
         } catch (RuntimeException ex) {
             log.error("Phiếu xuất {}: không giữ lại được hàng cũ sau lỗi {}: {}", id, cause.getCode(), ex.getMessage());
-            cause.addSuppressed(ex);
+            markUnreservedAfterRollback(id);
+            BusinessException lost = new BusinessException(ErrorCode.CONFLICT, cause.getMessage()
+                    + ". Không giữ lại được hàng cũ: phiếu chuyển về chờ xác nhận, chưa giữ hàng – sửa lại phiếu để"
+                    + " giữ hàng khi kho hoạt động bình thường", cause.getDetails());
+            lost.addSuppressed(cause);
+            lost.addSuppressed(ex);
+            return lost;
         }
+    }
+
+    private void markUnreservedAfterRollback(Integer id) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) {
+                    return;
+                }
+                try {
+                    afterRollbackTx.executeWithoutResult(st -> slips.markUnreserved(id));
+                } catch (RuntimeException ex) {
+                    log.error("Phiếu xuất {}: không đánh dấu được phiếu đã mất hàng giữ: {}", id, ex.getMessage());
+                }
+            }
+        });
     }
 
     /**
@@ -234,6 +297,11 @@ public class ExportSlipService {
         }
         boolean wasReserved = s.isStockReserved();
         InventoryClient.ReserveRequest before = reserveRequest(s);
+        if (wasReserved) {
+            Set<Integer> involved = new HashSet<>(warehouses);
+            involved.add(s.getWarehouseId());
+            requireWritable(involved); // như sửa phiếu: chặn trước khi nhả hàng của phiếu gốc
+        }
 
         List<ExportSlip> children = new ArrayList<>();
         for (SplitRequest.Allocation a : req.allocations()) {
@@ -264,19 +332,25 @@ public class ExportSlipService {
             if (s.isStockReserved()) {
                 reserved.add(s.getId());
             }
-            List<ExportSlipResponse> childResponses = new ArrayList<>();
+            List<ExportSlipResponse.ReserveOutcome> childOutcomes = new ArrayList<>();
             for (ExportSlip c : children) {
-                ExportSlipResponse.ReserveOutcome o = reserve(c);
+                childOutcomes.add(reserve(c));
                 if (c.isStockReserved()) {
                     reserved.add(c.getId());
                 }
-                childResponses.add(ExportSlipResponse.of(c, true, o));
+            }
+            // Số phiếu con lấy sau khi giữ hàng xong (dòng doc_sequences khóa tới hết transaction)
+            List<ExportSlipResponse> childResponses = new ArrayList<>();
+            for (int i = 0; i < children.size(); i++) {
+                ExportSlip c = children.get(i);
+                c.setCode(nextCode(LocalDate.now().getYear()));
+                childResponses.add(ExportSlipResponse.of(c, true, childOutcomes.get(i)));
             }
             return ExportSlipResponse.of(s, true, outcome, childResponses);
         } catch (BusinessException ex) {
             reserved.forEach(slipId -> releaseQuietly(slipId, "rollback"));
             if (wasReserved) {
-                restore(id, before, ex);
+                throw restore(id, before, ex);
             }
             throw ex;
         }
@@ -285,7 +359,7 @@ public class ExportSlipService {
     /** Phiếu con: cùng loại phiếu, khách, VAT, nhân viên bán; kho xuất khác; cọc / hạn thanh toán ở phiếu gốc. */
     private ExportSlip childOf(ExportSlip s, Integer warehouseId) {
         ExportSlip c = new ExportSlip();
-        c.setCode(nextCode(LocalDate.now().getYear()));
+        c.setCode(tempCode()); // số thật lấy sau khi giữ hàng
         c.setExportType(s.getExportType());
         c.setWarehouseId(warehouseId);
         c.setCustomerId(s.getCustomerId());
@@ -766,7 +840,11 @@ public class ExportSlipService {
     }
 
     static Integer currentUserId() {
-        return UserContextHolder.get().userId().intValue();
+        Long id = UserContextHolder.get().userId();
+        if (id == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED); // thiếu X-User-Id: 401 thay vì NPE (500)
+        }
+        return id.intValue();
     }
 
     static BusinessException invalid(String field, String message) {

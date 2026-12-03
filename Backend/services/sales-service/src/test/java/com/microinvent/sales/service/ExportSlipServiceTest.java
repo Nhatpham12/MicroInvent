@@ -25,6 +25,7 @@ import com.microinvent.sales.domain.VatRate;
 import com.microinvent.sales.repository.ExportSlipRepository;
 import com.microinvent.sales.web.dto.ExportSlipRequest;
 import com.microinvent.sales.web.dto.ExportSlipResponse;
+import com.microinvent.sales.web.dto.SplitRequest;
 import com.microinvent.tenant.outbox.OutboxWriter;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -65,7 +66,9 @@ class ExportSlipServiceTest {
         inventory = mock(InventoryClient.class);
         catalog = mock(CatalogClient.class);
         outbox = mock(OutboxWriter.class);
-        service = new ExportSlipService(slips, inventory, catalog, outbox);
+        service = new ExportSlipService(slips, inventory, catalog, outbox,
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
+        when(inventory.warehouse(any())).thenAnswer(inv -> warehouse(inv.getArgument(0), "ACTIVE", false));
         UserContextHolder.set(STOREKEEPER);
         when(slips.saveAndFlush(any(ExportSlip.class))).thenAnswer(inv -> {
             ExportSlip s = inv.getArgument(0);
@@ -250,13 +253,15 @@ class ExportSlipServiceTest {
     }
 
     @Test
-    void createTakesSlipNumberAfterCatalogCall() {
-        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+    void createTakesSlipNumberAfterReservingStock() {
+        ExportSlipResponse r = service.create(request(VatRate.NONE, line(7, 2, "50", null)));
 
         InOrder order = inOrder(catalog, slips, inventory);
         order.verify(catalog).products(any());
-        order.verify(slips).nextSequence("PXK", LocalDate.now().getYear());
+        order.verify(slips).saveAndFlush(any());
         order.verify(inventory).reserve(anyString(), any());
+        order.verify(slips).nextSequence("PXK", LocalDate.now().getYear());
+        assertThat(r.code()).isEqualTo("PXK-" + LocalDate.now().getYear() + "-0003");
     }
 
     @Test
@@ -278,22 +283,54 @@ class ExportSlipServiceTest {
     }
 
     @Test
-    void failedRestoreKeepsOriginalError() {
+    void editOfReservedSlipInLockedWarehouseFailsBeforeReleasingAnything() {
         service.create(request(VatRate.NONE, line(7, 2, "50", null)));
         when(slips.lock(9)).thenReturn(Optional.of(saved));
-        BusinessException restoreError = new BusinessException(ErrorCode.CONFLICT, "Serial không có sẵn tại kho");
-        when(inventory.reserve(anyString(), any())).thenAnswer(inv -> {
-            String key = inv.getArgument(0);
-            if (key.contains(":reserve:")) {
-                throw new BusinessException(ErrorCode.CONFLICT, "Kho đang khóa giao dịch để kiểm kê");
-            }
-            throw restoreError;
-        });
+        when(inventory.warehouse(1)).thenReturn(warehouse(1, "ACTIVE", true));
+
+        assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 2, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        UserContextHolder.set(MANAGER); // có quyền cả kho 2
+        assertThatThrownBy(() -> service.split(9, new SplitRequest(List.of(new SplitRequest.Allocation(2,
+                List.of(new SplitRequest.Line(7, 1, null)))))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        verify(inventory, never()).release(anyString(), any());
+        assertThat(saved.isStockReserved()).isTrue();
+    }
+
+    @Test
+    void failedRestoreMarksSlipUnreservedAfterRollback() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        service.confirm(9);
+        when(inventory.reserve(anyString(), any())).thenThrow(
+                new BusinessException(ErrorCode.CONFLICT, "Kho HN01 đang khóa giao dịch để kiểm kê"));
+
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 5, "50", null))))
+                    .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+            verify(inventory).reserve(startsWith("EXPORT_SLIP:9:restore:"), any());
+            verify(slips, never()).markUnreserved(9); // chưa rollback thì chưa đánh dấu
+            org.springframework.transaction.support.TransactionSynchronizationUtils.invokeAfterCompletion(
+                    org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations(),
+                    org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        verify(slips).markUnreserved(9);
+    }
+
+    @Test
+    void failedRestoreTellsUserSlipLostItsHolds() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        when(inventory.reserve(anyString(), any())).thenThrow(
+                new BusinessException(ErrorCode.CONFLICT, "Kho HN01 đang khóa giao dịch để kiểm kê"));
 
         assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 5, "50", null))))
-                .hasMessage("Kho đang khóa giao dịch để kiểm kê")
-                .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(restoreError));
-        verify(inventory).reserve(startsWith("EXPORT_SLIP:9:restore:"), any());
+                .hasMessageStartingWith("Kho HN01 đang khóa giao dịch để kiểm kê")
+                .hasMessageContaining("chưa giữ hàng");
     }
 
     @Test
@@ -504,6 +541,11 @@ class ExportSlipServiceTest {
     private static com.microinvent.sales.web.dto.SplitRequest.Line splitLine(int productId, int qty,
             List<String> serials) {
         return new com.microinvent.sales.web.dto.SplitRequest.Line(productId, qty, serials);
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode warehouse(int id, String status, boolean locked) {
+        return JSON.valueToTree(Map.of("data", Map.of("id", id, "code", "HN0" + id, "status", status,
+                "isStocktakeLocked", locked)));
     }
 
     private static ExportSlipRequest request(VatRate vat, ExportSlipRequest.Line... lines) {
