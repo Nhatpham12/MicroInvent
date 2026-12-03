@@ -4,6 +4,7 @@ import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
+import com.microinvent.common.web.PageRequests;
 import com.microinvent.common.web.PageResponse;
 import com.microinvent.inventory.domain.ProductWarehouseSetting;
 import com.microinvent.inventory.domain.Warehouse;
@@ -57,6 +58,7 @@ public class WarehouseService {
     public PageResponse<WarehouseResponse> list(Warehouse.Type type, Warehouse.Status status, String keyword,
             Pageable pageable) {
         checkSort(pageable.getSort());
+        PageRequests.requireValidOffset(pageable);
         UserContext user = UserContextHolder.get();
         Set<Integer> ids = user.warehouseIds().stream().map(Long::intValue).collect(Collectors.toSet());
         if (ids.isEmpty()) {

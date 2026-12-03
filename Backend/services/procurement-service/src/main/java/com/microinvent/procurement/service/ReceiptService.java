@@ -5,6 +5,7 @@ import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
+import com.microinvent.common.web.PageRequests;
 import com.microinvent.common.web.PageResponse;
 import com.microinvent.procurement.client.CatalogClient;
 import com.microinvent.procurement.client.InventoryClient;
@@ -69,6 +70,9 @@ public class ReceiptService {
             }
         }
         UserContext user = UserContextHolder.get();
+        PageRequests.requireValidOffset(pageable);
+        checkDate("from", from);
+        checkDate("to", to);
         boolean all;
         Set<Integer> ids;
         if (warehouseId != null) {
@@ -86,6 +90,13 @@ public class ReceiptService {
                 from == null ? null : from.atStartOfDay(), to == null ? null : to.plusDays(1).atStartOfDay(),
                 likePattern(keyword),
                 pageable).map(r -> ReceiptResponse.of(r, false)));
+    }
+
+    /** DATETIME của MySQL chỉ từ năm 1000 tới 9999 ("đến ngày" còn cộng thêm 1 ngày); ngoài khoảng → 400. */
+    private static void checkDate(String field, LocalDate date) {
+        if (date != null && (date.getYear() < 1000 || !date.isBefore(LocalDate.of(9999, 12, 31)))) {
+            throw invalid(field, "Ngày không hợp lệ");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -112,6 +123,7 @@ public class ReceiptService {
         if (r.getStatus() == GoodsReceipt.Status.CANCELLED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã hủy, không sửa được");
         }
+        requireUnpaid(r, "sửa");
         if (r.getStatus() == GoodsReceipt.Status.DRAFT) {
             apply(r, req);
             return ReceiptResponse.of(r, true);
@@ -138,7 +150,7 @@ public class ReceiptService {
         if (r.getStatus() != GoodsReceipt.Status.DRAFT) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chỉ xác nhận được phiếu nháp");
         }
-        downstream(() -> inventory.receive("RECEIPT:" + id + ":confirm", stockRequest(r)));
+        downstream(() -> inventory.receive(stockKey(r, "confirm"), stockRequest(r)));
         r.setStatus(GoodsReceipt.Status.CONFIRMED);
         r.setConfirmedBy(currentUserId());
         r.setConfirmedAt(LocalDateTime.now());
@@ -152,12 +164,30 @@ public class ReceiptService {
         if (r.getStatus() == GoodsReceipt.Status.CANCELLED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã hủy");
         }
+        requireUnpaid(r, "hủy");
         if (r.getStatus() == GoodsReceipt.Status.CONFIRMED) {
-            downstream(() -> inventory.reverse("RECEIPT:" + id + ":cancel", stockRequest(r)));
+            downstream(() -> inventory.reverse(stockKey(r, "cancel"), stockRequest(r)));
             addEvent("receipt.cancelled", r);
         }
         r.setStatus(GoodsReceipt.Status.CANCELLED);
         return ReceiptResponse.of(r, true);
+    }
+
+    /**
+     * Idempotency-Key cố định của xác nhận / hủy (bấm lại chỉ cộng / đảo tồn 1 lần). Kèm thời điểm tạo phiếu: DB
+     * procurement tạo lại / khôi phục thì id phiếu lặp lại, khóa chỉ theo id trùng khóa cũ còn trong Redis (24h)
+     * → inventory trả kết quả cũ, không cộng tồn mà phiếu vẫn CONFIRMED.
+     */
+    static String stockKey(GoodsReceipt r, String action) {
+        String created = r.getCreatedAt() == null ? "" : ":" + r.getCreatedAt().toEpochSecond(java.time.ZoneOffset.UTC);
+        return "RECEIPT:" + r.getId() + created + ":" + action;
+    }
+
+    /** Phiếu đã có thanh toán: hủy / đổi dòng hàng làm kẹt tiền và sai payment_status → phải hoàn hết tiền trước. */
+    static void requireUnpaid(GoodsReceipt r, String action) {
+        if (r.getPaidAmount().signum() > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã trả tiền, hãy ghi hoàn tiền trước khi " + action);
+        }
     }
 
     private GoodsReceipt lock(Integer id) {
@@ -175,6 +205,9 @@ public class ReceiptService {
         }
         if (source == GoodsReceipt.SourceType.RETAIL_CUSTOMER && req.customerId() == null) {
             throw invalid("customerId", "Phiếu mua lại của khách lẻ phải chọn khách hàng");
+        }
+        if (req.receiptDate() != null && (req.receiptDate().getYear() < 1000 || req.receiptDate().getYear() > 9999)) {
+            throw invalid("receiptDate", "Ngày không hợp lệ");
         }
         Map<Integer, Map<String, Object>> products = loadProducts(req.lines());
         checkSerials(req.lines(), products);

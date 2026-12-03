@@ -13,10 +13,19 @@ import com.microinvent.inventory.repository.ProductWarehouseSettingRepository;
 import com.microinvent.inventory.repository.StockBalanceRepository;
 import com.microinvent.inventory.repository.StockMovementRepository;
 import com.microinvent.inventory.repository.WarehouseRepository;
+import com.microinvent.common.context.UserContext;
+import com.microinvent.common.context.UserContextHolder;
+import com.microinvent.inventory.job.HoldExpiryJob;
+import com.microinvent.inventory.repository.StockHoldRepository;
+import com.microinvent.inventory.service.HoldService;
 import com.microinvent.inventory.service.InternalStockService;
+import com.microinvent.inventory.web.dto.HoldExtendRequest;
+import com.microinvent.inventory.web.dto.HoldRequest;
+import com.microinvent.inventory.web.dto.HoldView;
 import com.microinvent.inventory.web.dto.StockReceiveRequest;
 import com.microinvent.inventory.web.dto.StockReserveRequest;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -64,6 +73,8 @@ class InventoryIntegrationTest {
         r.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         r.add("microinvent.internal.api-key", () -> "test-internal-key");
         r.add("eureka.client.enabled", () -> "false");
+        // Test gọi HoldExpiryJob.run() trực tiếp; không để lịch tự chạy chiếm khóa ShedLock giữa chừng.
+        r.add("microinvent.hold.expiry-initial-delay", () -> "1h");
     }
 
     /** Mỗi test dùng productId riêng để không ảnh hưởng nhau. */
@@ -72,6 +83,12 @@ class InventoryIntegrationTest {
 
     @Autowired
     InternalStockService stock;
+    @Autowired
+    HoldService holdService;
+    @Autowired
+    HoldExpiryJob expiryJob;
+    @Autowired
+    StockHoldRepository holdRepo;
     @Autowired
     WarehouseRepository warehouses;
     @Autowired
@@ -161,6 +178,91 @@ class InventoryIntegrationTest {
         assertThat(results).filteredOn(r -> !(r instanceof BusinessException)).hasSize(1);
         assertThat(balance(product).getQtyHold()).isEqualTo(2);
     }
+
+    @Test
+    void concurrentManualHoldsForLastUnitsOnlyOneWins() throws Exception {
+        int product = PRODUCT.getAndIncrement();
+        receive(product, 3, null);
+
+        List<Object> results = runConcurrently(2, i -> () -> {
+            UserContextHolder.set(ADMIN);
+            try {
+                return holdService.create(new HoldRequest(warehouseId, product, 3, null, null, "Khách " + i, null));
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+
+        assertThat(results).filteredOn(r -> !(r instanceof BusinessException)).hasSize(1);
+        assertThat(results).filteredOn(r -> r instanceof BusinessException)
+                .extracting(r -> ((BusinessException) r).getCode()).containsOnly(ErrorCode.STOCK_NOT_ENOUGH);
+        assertThat(balance(product).available()).isZero();
+    }
+
+    /** Nhiều request nhả / tự hết hạn cùng một lượt giữ: chỉ trừ qty_hold đúng 1 lần, request sau thấy trạng thái mới. */
+    @Test
+    void concurrentReleaseAndExpireOfSameHoldReturnQuantityOnce() throws Exception {
+        int product = PRODUCT.getAndIncrement();
+        receive(product, 20, null);
+        UserContextHolder.set(ADMIN);
+        Long id;
+        try {
+            holdService.create(new HoldRequest(warehouseId, product, 10, null, null, "Khác", null));
+            id = holdService.create(new HoldRequest(warehouseId, product, 3, null, null, "A",
+                    LocalDateTime.now().plusSeconds(1))).get(0).id();
+        } finally {
+            UserContextHolder.clear();
+        }
+        sleepQuietly(1500); // đã quá hạn: job hết hạn cũng tranh nhả
+
+        List<Object> results = runConcurrently(8, i -> () -> {
+            UserContextHolder.set(ADMIN);
+            try {
+                return i % 2 == 0 ? (Object) holdService.release(id) : (Object) holdService.expire(id);
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+
+        assertThat(balance(product).getQtyHold()).isEqualTo(10);
+        assertThat(results).filteredOn(r -> r instanceof HoldView || Boolean.TRUE.equals(r)).hasSize(1);
+        assertThat(results).filteredOn(r -> r instanceof Exception)
+                .allSatisfy(r -> assertThat(((BusinessException) r).getCode()).isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void expiryJobReleasesOverdueManualHoldsButNotExtendedOrDocumentHolds() {
+        int product = PRODUCT.getAndIncrement();
+        receive(product, 10, null);
+        UserContextHolder.set(ADMIN);
+        try {
+            Long overdue = holdService.create(new HoldRequest(warehouseId, product, 2, null, null, "A",
+                    LocalDateTime.now().plusSeconds(1))).get(0).id();
+            Long extended = holdService.create(new HoldRequest(warehouseId, product, 3, null, null, "B",
+                    LocalDateTime.now().plusSeconds(1))).get(0).id();
+            holdService.extend(extended, new HoldExtendRequest(LocalDateTime.now().plusDays(1)));
+            stock.reserve(reserve(product, 1, null)); // giữ cho phiếu xuất: không có hạn, không bị nhả
+            sleepQuietly(1500);
+
+            expiryJob.run();
+
+            assertThat(holdRepo.findById(overdue).orElseThrow().getStatus()).isEqualTo(StockHold.Status.EXPIRED);
+            assertThat(holdRepo.findById(extended).orElseThrow().getStatus()).isEqualTo(StockHold.Status.ACTIVE);
+            assertThat(balance(product).getQtyHold()).isEqualTo(4);
+        } finally {
+            UserContextHolder.clear();
+        }
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static final UserContext ADMIN = new UserContext(1L, "admin", Set.of("ADMIN"), Set.of(), true, null);
 
     @Test
     void closeCheckAndLowStockQueriesRunOnRealSchema() {

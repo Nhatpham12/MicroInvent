@@ -20,6 +20,14 @@ spring:
     openfeign:
       client:
         config:
+          # Mặc định đọc 60s: inventory / catalog chậm thì request (và khóa phiếu, khóa số phiếu) treo theo.
+          # Giữ hàng hết thời gian chờ → ExportSlipService đợi inventory xong (≤ 10s) rồi nhả.
+          inventoryClient:
+            connect-timeout: 2000
+            read-timeout: 10000
+          catalogClient:
+            connect-timeout: 2000
+            read-timeout: 5000
           # procurement kẹt: trả NCC / job đồng bộ không chờ quá 5 giây (đồng bộ lỗi thì job gửi lại)
           procurementClient:
             connect-timeout: 2000
@@ -63,3 +71,6 @@ microinvent:
     # Gửi lại số đã trả NCC sang procurement cho phiếu chưa đồng bộ được (ReceiptPaymentSyncJob)
     enabled: true
     interval: 30s
+  outbox:
+    # export.exported... ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true
