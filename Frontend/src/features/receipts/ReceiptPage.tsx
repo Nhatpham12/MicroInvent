@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
+import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {
   receiptPartners,
   receiptProducts,
-  receiptWarehouses,
   useReceiptStore,
 } from './receiptStore'
 import type { Receipt, ReceiptInput, ReceiptLine, ReceiptSourceType } from './receiptStore'
@@ -95,6 +95,7 @@ function ReceiptPage({ mode }: ReceiptPageProps) {
 
 function ReceiptListPage() {
   const receipts = useReceiptStore((state) => state.receipts)
+  const warehouses = useWarehouseStore((state) => state.warehouses)
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [warehouse, setWarehouse] = useState('')
@@ -139,7 +140,7 @@ function ReceiptListPage() {
           </label>
           <select aria-label="Kho nhận" onChange={(event) => setWarehouse(event.target.value)} value={warehouse}>
             <option value="">Tất cả kho</option>
-            {receiptWarehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
+            {warehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
           </select>
           <select aria-label="Thanh toán" onChange={(event) => setPayment(event.target.value)} value={payment}>
             <option value="">Mọi trạng thái thanh toán</option>
@@ -214,6 +215,8 @@ function ReceiptListPage() {
 
 function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
   const navigate = useNavigate()
+  const warehouseRecords = useWarehouseStore((state) => state.warehouses)
+  const warehouses = warehouseRecords.filter((item) => item.status === 'ACTIVE' || item.id === receipt?.warehouseId)
   const create = useReceiptStore((state) => state.create)
   const update = useReceiptStore((state) => state.update)
   const setStatus = useReceiptStore((state) => state.setStatus)
@@ -310,7 +313,7 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
       }
     }
 
-    const warehouse = receiptWarehouses.find((item) => item.id === Number(warehouseId))
+    const warehouse = warehouses.find((item) => item.id === Number(warehouseId))
     if (!warehouse) {
       setFeedback('Kho nhận không hợp lệ.')
       return
@@ -387,7 +390,7 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
                 <span>Kho nhận <b>*</b></span>
                 <select disabled={!editable} onChange={(event) => setWarehouseId(event.target.value)} value={warehouseId}>
                   <option value="">Chọn kho nhận</option>
-                  {receiptWarehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
+                  {warehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
                 </select>
               </label>
               <label className="receipt-field">
