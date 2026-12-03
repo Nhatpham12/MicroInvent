@@ -250,6 +250,7 @@ public class ExportSlipService {
         }
         recalcTotals(s, s.getItems().stream().map(ExportSlipItem::getLineTotal).reduce(BigDecimal.ZERO,
                 BigDecimal::add));
+        checkTotals(s); // cọc ở lại phiếu gốc: không được lớn hơn tổng tiền còn lại sau khi tách
         children.forEach(slips::saveAndFlush);
         slips.flush();
 
@@ -587,6 +588,24 @@ public class ExportSlipService {
             subtotal = subtotal.add(i.getLineTotal());
         }
         recalcTotals(s, subtotal);
+        checkTotals(s);
+    }
+
+    /** Lớn nhất của cột tiền DECIMAL(18,2). */
+    static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999999999.99");
+
+    /**
+     * Tổng tiền vượt cột DECIMAL(18,2) thì MySQL báo lỗi lúc lưu (trả nhầm 409 "dữ liệu bị trùng") → chặn trước, 400.
+     * Tiền cọc không lớn hơn tổng tiền phiếu.
+     */
+    static void checkTotals(ExportSlip s) {
+        if (s.getTotalAmount().compareTo(MAX_AMOUNT) > 0) {
+            throw invalid("lines", "Tổng tiền phiếu vượt giới hạn " + MAX_AMOUNT.toPlainString());
+        }
+        if (s.getDepositAmount().compareTo(s.getTotalAmount()) > 0) {
+            throw invalid("depositAmount", "Tiền cọc không được lớn hơn tổng tiền phiếu ("
+                    + s.getTotalAmount().toPlainString() + ")");
+        }
     }
 
     static void recalcTotals(ExportSlip s, BigDecimal subtotal) {

@@ -297,6 +297,27 @@ class ExportSlipServiceTest {
     }
 
     @Test
+    void rejectsTotalBeyondDecimalColumnBeforeSaving() {
+        assertThatThrownBy(() -> service.create(request(VatRate.NONE,
+                line(7, 10, "9999999999999999.99", null))))
+                .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        verify(slips, never()).saveAndFlush(any());
+        verify(inventory, never()).reserve(anyString(), any());
+    }
+
+    @Test
+    void rejectsDepositAboveTotal() {
+        ExportSlipRequest base = request(VatRate.NONE, line(7, 1, "100", null));
+        ExportSlipRequest tooMuch = new ExportSlipRequest(base.warehouseId(), base.exportType(), base.customerId(),
+                null, null, base.vatRate(), new BigDecimal("100.01"), null, null, null, base.lines());
+        assertThatThrownBy(() -> service.create(tooMuch)).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+
+        ExportSlipRequest exact = new ExportSlipRequest(base.warehouseId(), base.exportType(), base.customerId(),
+                null, null, base.vatRate(), new BigDecimal("100"), null, null, null, base.lines());
+        assertThat(service.create(exact).depositAmount()).isEqualByComparingTo("100");
+    }
+
+    @Test
     void exportKeyIsStablePerSlipButDiffersWhenIdIsReused() {
         ExportSlip a = new ExportSlip();
         a.setId(1);
