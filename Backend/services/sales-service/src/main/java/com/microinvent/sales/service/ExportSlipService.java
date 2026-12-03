@@ -32,9 +32,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
@@ -55,6 +59,10 @@ public class ExportSlipService {
     public static final String PREFIX = "PXK";
     static final String REF_TYPE = "EXPORT_SLIP";
     static final String EVENT_EXPORTED = "export.exported";
+    private static final Logger log = LoggerFactory.getLogger(ExportSlipService.class);
+    /** Đợi tối đa 20 × 500 ms cho lần giữ hàng đã hết thời gian chờ chạy xong ở inventory. */
+    static final int IN_FLIGHT_POLLS = 20;
+    static final long IN_FLIGHT_POLL_MS = 500;
 
     private final ExportSlipRepository slips;
     private final InventoryClient inventory;
@@ -124,11 +132,40 @@ public class ExportSlipService {
     public ExportSlipResponse create(ExportSlipRequest req) {
         checkAccess(req.warehouseId());
         ExportSlip s = new ExportSlip();
-        s.setCode(nextCode(LocalDate.now().getYear()));
         s.setCreatedBy(currentUserId());
         apply(s, req);
+        // Lấy số phiếu sau khi gọi catalog: dòng doc_sequences bị khóa tới hết transaction
+        s.setCode(nextCode(LocalDate.now().getYear()));
         slips.saveAndFlush(s); // cần id phiếu làm refId khi giữ hàng
+        releaseOnRollback(s.getId());
         return ExportSlipResponse.of(s, true, reserve(s));
+    }
+
+    /**
+     * Phiếu mới không lưu được (lỗi sau khi inventory đã giữ hàng, commit lỗi…) → nhả hàng đã giữ theo id phiếu,
+     * nếu không hàng bị giữ mãi cho một phiếu không tồn tại (giữ cho chứng từ không tự hết hạn).
+     */
+    private void releaseOnRollback(Integer id) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    releaseQuietly(id, "rollback");
+                }
+            }
+        });
+    }
+
+    /** Nhả hàng theo phiếu khi đang xử lý lỗi: lỗi khi nhả chỉ ghi log, không che lỗi gốc. */
+    private void releaseQuietly(Integer id, String reason) {
+        try {
+            release(id, reason);
+        } catch (RuntimeException ex) {
+            log.error("Không nhả được hàng giữ của phiếu xuất {} ({}): {}", id, reason, ex.getMessage());
+        }
     }
 
     /**
@@ -156,9 +193,22 @@ public class ExportSlipService {
             return ExportSlipResponse.of(s, true, reserve(s));
         } catch (BusinessException ex) {
             if (wasReserved) {
-                downstream(() -> inventory.reserve(key(id, "restore"), before)); // trả hàng giữ về như cũ
+                restore(id, before, ex); // trả hàng giữ về như cũ
             }
             throw ex;
+        }
+    }
+
+    /**
+     * Giữ lại hàng theo dòng cũ sau khi sửa / tách lỗi. Giữ lại cũng lỗi thì không che lỗi gốc: ghi log, đính kèm
+     * vào lỗi gốc; phiếu vẫn ghi đã giữ nhưng inventory không còn giữ → bấm "Xuất" nhận 409, sửa phiếu lại để giữ.
+     */
+    private void restore(Integer id, InventoryClient.ReserveRequest before, BusinessException cause) {
+        try {
+            downstream(() -> inventory.reserve(key(id, "restore"), before));
+        } catch (RuntimeException ex) {
+            log.error("Phiếu xuất {}: không giữ lại được hàng cũ sau lỗi {}: {}", id, cause.getCode(), ex.getMessage());
+            cause.addSuppressed(ex);
         }
     }
 
@@ -223,9 +273,9 @@ public class ExportSlipService {
             }
             return ExportSlipResponse.of(s, true, outcome, childResponses);
         } catch (BusinessException ex) {
-            reserved.forEach(slipId -> release(slipId, "rollback"));
+            reserved.forEach(slipId -> releaseQuietly(slipId, "rollback"));
             if (wasReserved) {
-                downstream(() -> inventory.reserve(key(id, "restore"), before));
+                restore(id, before, ex);
             }
             throw ex;
         }
@@ -339,7 +389,7 @@ public class ExportSlipService {
         if (s.getStatus() != ExportSlip.Status.CONFIRMED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chỉ xuất được phiếu đã xác nhận");
         }
-        JsonNode data = downstream(() -> inventory.commit(key(id, "export"),
+        JsonNode data = downstream(() -> inventory.commit(exportKey(s),
                 new InventoryClient.CommitRequest(REF_TYPE, id, currentUserId(), "EXPORT"))).path("data");
         Map<Integer, BigDecimal> unitCost = new HashMap<>();
         for (JsonNode c : data.path("unitCosts")) {
@@ -383,11 +433,19 @@ public class ExportSlipService {
      */
     ExportSlipResponse.ReserveOutcome reserve(ExportSlip s) {
         List<String> unavailableSerials = List.of();
+        String key = key(s.getId(), "reserve");
+        InventoryClient.ReserveRequest request = reserveRequest(s);
         try {
-            downstream(() -> inventory.reserve(key(s.getId(), "reserve"), reserveRequest(s)));
+            downstream(() -> inventory.reserve(key, request));
             s.setStockReserved(true);
             return null;
         } catch (BusinessException ex) {
+            if (ex.getCode() == ErrorCode.SERVICE_UNAVAILABLE) {
+                // Hết thời gian chờ / mất kết nối: inventory có thể đã giữ (hoặc vẫn đang giữ) → đợi xong rồi nhả
+                awaitInFlight(key, request);
+                releaseQuietly(s.getId(), "timeout");
+                throw ex;
+            }
             if (ex.getCode() == ErrorCode.STOCK_NOT_ENOUGH) {
                 // thiếu số lượng – xem gợi ý bên dưới
             } else if (ex.getCode() == ErrorCode.CONFLICT && ex.getDetails() instanceof Map<?, ?> d
@@ -416,6 +474,34 @@ public class ExportSlipService {
         return new ExportSlipResponse.ReserveOutcome(result, unavailableSerials);
     }
 
+    /**
+     * Sau khi hết thời gian chờ lúc giữ hàng: gọi lại cùng Idempotency-Key tới khi lần trước chạy xong (inventory trả
+     * DUPLICATE_REQUEST khi lần trước còn đang chạy, xong thì trả kết quả cũ). Nhả ngay thì lệnh nhả có thể tới trước
+     * khi inventory giữ xong → không nhả được gì, hàng bị giữ mãi cho phiếu không được lưu.
+     */
+    private void awaitInFlight(String key, InventoryClient.ReserveRequest request) {
+        for (int i = 0; i < IN_FLIGHT_POLLS; i++) {
+            try {
+                inventory.reserve(key, request);
+                return; // lần trước đã xong (hoặc lần trước lỗi và lần này giữ được) → bước nhả sau đó nhả hết
+            } catch (BusinessException ex) {
+                if (ex.getCode() != ErrorCode.DUPLICATE_REQUEST) {
+                    return;
+                }
+            } catch (RuntimeException ex) {
+                return; // inventory vẫn không trả lời: nhả hết sức có thể, lỗi ghi log ở bước nhả
+            }
+            try {
+                Thread.sleep(IN_FLIGHT_POLL_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        log.error("Idempotency-Key {}: inventory vẫn đang giữ hàng sau {} ms, có thể còn hàng giữ cho phiếu không lưu", key,
+                IN_FLIGHT_POLLS * IN_FLIGHT_POLL_MS);
+    }
+
     private void release(Integer id, String reason) {
         downstream(() -> inventory.release(key(id, reason), new InventoryClient.ReleaseRequest(REF_TYPE, id)));
     }
@@ -433,10 +519,19 @@ public class ExportSlipService {
                         .toList());
     }
 
-    /** Mỗi lần gọi một khóa riêng (phiếu đã khóa nên không chạy chồng); riêng "export" cố định để gọi lại an toàn. */
+    /** Mỗi lần gọi một khóa riêng (phiếu đã khóa nên không chạy chồng). */
     private static String key(Integer id, String action) {
-        String base = REF_TYPE + ":" + id + ":" + action;
-        return action.equals("export") ? base : base + ":" + UUID.randomUUID();
+        return REF_TYPE + ":" + id + ":" + action + ":" + UUID.randomUUID();
+    }
+
+    /**
+     * Khóa cố định của lần xuất (bấm lại / gọi lại chỉ trừ tồn 1 lần). Kèm thời điểm tạo phiếu: DB sales tạo lại /
+     * khôi phục thì id phiếu lặp lại, khóa chỉ theo id sẽ trùng khóa cũ còn trong Redis (24h) → inventory trả kết quả
+     * cũ, không trừ tồn.
+     */
+    static String exportKey(ExportSlip s) {
+        String created = s.getCreatedAt() == null ? "" : ":" + s.getCreatedAt().toEpochSecond(java.time.ZoneOffset.UTC);
+        return REF_TYPE + ":" + s.getId() + created + ":export";
     }
 
     // ------------------------------------------------------------------ dữ liệu phiếu

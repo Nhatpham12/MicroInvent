@@ -250,6 +250,67 @@ class ExportSlipServiceTest {
     }
 
     @Test
+    void createTakesSlipNumberAfterCatalogCall() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+
+        InOrder order = inOrder(catalog, slips, inventory);
+        order.verify(catalog).products(any());
+        order.verify(slips).nextSequence("PXK", LocalDate.now().getYear());
+        order.verify(inventory).reserve(anyString(), any());
+    }
+
+    @Test
+    void reserveTimeoutWaitsForInFlightReserveThenReleases() {
+        when(inventory.reserve(anyString(), any()))
+                .thenThrow(new BusinessException(ErrorCode.SERVICE_UNAVAILABLE)) // hết thời gian chờ
+                .thenThrow(new BusinessException(ErrorCode.DUPLICATE_REQUEST)) // inventory vẫn đang giữ
+                .thenReturn(null); // đã giữ xong, trả kết quả cũ
+
+        assertThatThrownBy(() -> service.create(request(VatRate.NONE, line(7, 2, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        InOrder order = inOrder(inventory);
+        order.verify(inventory, org.mockito.Mockito.times(3)).reserve(keys.capture(), any());
+        order.verify(inventory).release(startsWith("EXPORT_SLIP:9:timeout:"),
+                eq(new InventoryClient.ReleaseRequest("EXPORT_SLIP", 9)));
+        assertThat(keys.getAllValues()).hasSize(3).allMatch(k -> k.equals(keys.getAllValues().get(0)));
+    }
+
+    @Test
+    void failedRestoreKeepsOriginalError() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        BusinessException restoreError = new BusinessException(ErrorCode.CONFLICT, "Serial không có sẵn tại kho");
+        when(inventory.reserve(anyString(), any())).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            if (key.contains(":reserve:")) {
+                throw new BusinessException(ErrorCode.CONFLICT, "Kho đang khóa giao dịch để kiểm kê");
+            }
+            throw restoreError;
+        });
+
+        assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 5, "50", null))))
+                .hasMessage("Kho đang khóa giao dịch để kiểm kê")
+                .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(restoreError));
+        verify(inventory).reserve(startsWith("EXPORT_SLIP:9:restore:"), any());
+    }
+
+    @Test
+    void exportKeyIsStablePerSlipButDiffersWhenIdIsReused() {
+        ExportSlip a = new ExportSlip();
+        a.setId(1);
+        a.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 3, 9, 0, 0));
+        ExportSlip sameIdAfterDbReset = new ExportSlip();
+        sameIdAfterDbReset.setId(1);
+        sameIdAfterDbReset.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 3, 10, 30, 0));
+
+        assertThat(ExportSlipService.exportKey(a)).isEqualTo(ExportSlipService.exportKey(a))
+                .startsWith("EXPORT_SLIP:1:").endsWith(":export")
+                .isNotEqualTo(ExportSlipService.exportKey(sameIdAfterDbReset));
+    }
+
+    @Test
     void listRejectsDatesOutsideDbRange() {
         Pageable page = PageRequest.of(0, 20);
         for (LocalDate bad : List.of(LocalDate.of(9999, 12, 31), LocalDate.MAX, LocalDate.of(0, 1, 1), LocalDate.MIN)) {
