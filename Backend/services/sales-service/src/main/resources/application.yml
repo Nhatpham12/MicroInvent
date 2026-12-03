@@ -1,5 +1,6 @@
 server:
   port: ${PORT:8085}
+  forward-headers-strategy: framework
 
 spring:
   application:
@@ -10,6 +11,18 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  cloud:
+    openfeign:
+      client:
+        config:
+          # Mặc định đọc 60s: inventory / catalog chậm thì request (và khóa phiếu, khóa số phiếu) treo theo.
+          # Giữ hàng hết thời gian chờ → ExportSlipService đợi inventory xong (≤ 10s) rồi nhả.
+          inventoryClient:
+            connect-timeout: 2000
+            read-timeout: 10000
+          catalogClient:
+            connect-timeout: 2000
+            read-timeout: 5000
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
@@ -36,3 +49,13 @@ microinvent:
     url-template: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/sales_%s?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
+  internal:
+    # Bắt buộc đặt INTERNAL_API_KEY; thiếu thì service không khởi động.
+    api-key: ${INTERNAL_API_KEY}
+  clients:
+    # Để trống = tìm qua Eureka (lb://<service>); đặt URL khi chạy không có Eureka.
+    inventory-url: ${INVENTORY_URL:}
+    catalog-url: ${CATALOG_URL:}
+  outbox:
+    # export.exported... ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true
