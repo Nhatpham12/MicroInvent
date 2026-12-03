@@ -1,23 +1,29 @@
 import { NavLink } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { mockSessionUser } from '../features/auth/mockSession'
+import { useNotificationStore } from '../features/notifications/notificationStore'
 import './AppShell.css'
 
 const navigation = [
-  { label: 'Dashboard', icon: '▦', to: '/dashboard', enabled: false },
+  { label: 'Dashboard', icon: '▦', to: '/dashboard', enabled: true },
   { label: 'Sản phẩm', icon: '□', to: '/catalog/products', enabled: true },
   { label: 'Nhóm sản phẩm', icon: '▤', to: '/catalog/groups', enabled: true },
   { label: 'Nhà cung cấp', icon: '⌂', to: '/catalog/suppliers', enabled: true },
   { label: 'Khách hàng', icon: '♙', to: '/catalog/customers', enabled: true },
-  { label: 'Danh mục kho', icon: '▧', to: '/warehouses', enabled: false },
+  { label: 'Danh mục kho', icon: '▧', to: '/warehouses', enabled: true },
   { label: 'Phiếu nhập', icon: '↓', to: '/receipts', enabled: true },
   { label: 'Phiếu xuất', icon: '↑', to: '/exports', enabled: true },
+  { label: 'Giữ hàng', icon: '◉', to: '/holds', enabled: true },
+  { label: 'Chuyển kho', icon: '⇄', to: '/transfers', enabled: true },
+  { label: 'Thuê / mượn', icon: '◷', to: '/rentals', enabled: true },
   { label: 'Đổi / trả hàng', icon: '↔', to: '/sales-returns', enabled: true },
-  { label: 'Chuyển kho', icon: '⇄', to: '/transfers', enabled: false },
-  { label: 'Thuê / mượn', icon: '◷', to: '/rentals', enabled: false },
   { label: 'Kiểm kê', icon: '☷', to: '/stocktakes', enabled: true },
   { label: 'Thanh toán & công nợ', icon: '₫', to: '/payments', enabled: true },
-  { label: 'Báo cáo', icon: '▥', to: '/reports', enabled: false },
+  { label: 'Báo cáo', icon: '▥', to: '/reports', enabled: true },
+  { label: 'Bảo hành', icon: '◉', to: '/warranties', enabled: true },
+  { label: 'Cấu hình', icon: '⚙', to: '/settings', enabled: true },
+  { label: 'Nhật ký thao tác', icon: '≡', to: '/audit-log', enabled: true },
+  { label: 'Sao lưu & khôi phục', icon: '⟳', to: '/backups', enabled: true },
   { label: 'Người dùng & quyền', icon: '♙', to: '/admin/users', enabled: true },
 ]
 
@@ -27,6 +33,10 @@ type AppShellProps = {
 }
 
 export function AppShell({ activePath, children }: AppShellProps) {
+  const unreadCount = useNotificationStore((state) =>
+    state.notifications.filter((notification) => !notification.read).length,
+  )
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -41,10 +51,14 @@ export function AppShell({ activePath, children }: AppShellProps) {
             <span />
             Dữ liệu mẫu
           </span>
-          <button className="header-icon-button" aria-label="Thông báo" type="button">
+          <NavLink
+            aria-label={`Thông báo${unreadCount ? `, ${unreadCount} chưa đọc` : ''}`}
+            className="header-icon-button"
+            to="/notifications"
+          >
             ♧
-            <span className="notification-dot" />
-          </button>
+            {unreadCount > 0 && <span className="notification-count">{unreadCount}</span>}
+          </NavLink>
           <span className="header-divider" />
           <button className="profile-button" type="button">
             <span className="profile-avatar">NA</span>

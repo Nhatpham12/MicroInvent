@@ -3,11 +3,12 @@ import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
 import { mockSessionUser } from '../auth/mockSession'
+import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {
   exportPartners,
   exportProducts,
   exportSalesUsers,
-  exportWarehouses,
+  getExportWarehouses,
   useExportStore,
 } from './exportStore'
 import type {
@@ -92,8 +93,8 @@ function getShortages(lines: ExportLine[], warehouseId: number): ExportShortage[
       requested: item.requested,
       available,
       shortage,
-      otherWarehouses: exportWarehouses
-        .filter((warehouse) => warehouse.id !== warehouseId)
+      otherWarehouses: getExportWarehouses()
+        .filter((warehouse) => warehouse.status === 'ACTIVE' && warehouse.id !== warehouseId)
         .map((warehouse) => {
           return {
             warehouseId: warehouse.id,
@@ -174,6 +175,7 @@ function ExportPage({ mode }: ExportPageProps) {
 
 function ExportListPage() {
   const slips = useExportStore((state) => state.slips)
+  const warehouses = useWarehouseStore((state) => state.warehouses)
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [warehouseId, setWarehouseId] = useState('')
@@ -218,7 +220,7 @@ function ExportListPage() {
           </label>
           <select aria-label="Kho xuất" onChange={(event) => setWarehouseId(event.target.value)} value={warehouseId}>
             <option value="">Tất cả kho</option>
-            {exportWarehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
+            {warehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
           </select>
           <select aria-label="Loại xuất" onChange={(event) => setExportType(event.target.value)} value={exportType}>
             <option value="">Tất cả loại xuất</option>
@@ -298,10 +300,14 @@ type ExportFormPageProps = {
 
 function ExportFormPage({ slip }: ExportFormPageProps) {
   const navigate = useNavigate()
+  const warehouseRecords = useWarehouseStore((state) => state.warehouses)
+  const warehouses = warehouseRecords.filter((item) => item.status === 'ACTIVE' || item.id === slip?.warehouseId)
+  const defaultWarehouseId = warehouseRecords.find((item) => item.isDefault && item.status === 'ACTIVE')?.id ??
+    warehouseRecords.find((item) => item.status === 'ACTIVE')?.id ?? 0
   const create = useExportStore((state) => state.create)
   const update = useExportStore((state) => state.update)
   const setStatus = useExportStore((state) => state.setStatus)
-  const [warehouseId, setWarehouseId] = useState(slip?.warehouseId ?? exportWarehouses[0].id)
+  const [warehouseId, setWarehouseId] = useState(slip?.warehouseId ?? defaultWarehouseId)
   const [customerId, setCustomerId] = useState(slip?.customerId ? String(slip.customerId) : '')
   const [exportType, setExportType] = useState<ExportType>(slip?.exportType ?? 'SALE')
   const [salesUserId, setSalesUserId] = useState(slip?.salesUserId ?? mockSessionUser.id)
@@ -315,7 +321,7 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
     slip?.lines.map((item) => ({
       ...item,
       available: exportProducts.find((product) => product.id === item.productId)?.availableByWarehouse[slip.warehouseId] ?? 0,
-    })) ?? [makeLine(exportProducts[0].id, exportWarehouses[0].id)],
+    })) ?? [makeLine(exportProducts[0].id, defaultWarehouseId)],
   )
   const [error, setError] = useState('')
   const [isDirty, setIsDirty] = useState(false)
@@ -415,7 +421,7 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
       setError('Vui lòng nhập hạn thanh toán hợp lệ từ năm 0001 đến 9999.')
       return
     }
-    const warehouse = exportWarehouses.find((item) => item.id === warehouseId)
+    const warehouse = warehouses.find((item) => item.id === warehouseId)
     if (!warehouse) {
       setError('Vui lòng chọn kho xuất hợp lệ.')
       return
@@ -476,7 +482,7 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
               <label>
                 <span>Kho xuất <b>*</b></span>
                 <select onChange={(event) => changeWarehouse(Number(event.target.value))} value={warehouseId}>
-                  {exportWarehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
+                  {warehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
                 </select>
               </label>
               <label>

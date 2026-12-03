@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
-import { receiptWarehouses } from '../receipts/receiptStore'
+import { warehouseSeed, useWarehouseStore } from '../warehouses/warehouseStore'
 
 export type ExportStatus = 'PENDING' | 'CONFIRMED' | 'EXPORTED' | 'CANCELLED'
 export type ExportType = 'SALE' | 'DAMAGED' | 'WARRANTY' | 'RETURN_SUPPLIER' | 'OTHER'
@@ -386,7 +386,11 @@ export const useExportStore = create<ExportStore>((set, get) => ({
   },
 }))
 
-export const exportWarehouses = receiptWarehouses
+export const exportWarehouses = warehouseSeed
+
+export function getExportWarehouses() {
+  return useWarehouseStore.getState().warehouses
+}
 
 export const exportPartners = customers.map((customer) => ({
   id: customer.id,
