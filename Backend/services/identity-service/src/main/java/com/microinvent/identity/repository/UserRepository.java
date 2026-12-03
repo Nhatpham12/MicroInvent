@@ -1,6 +1,8 @@
 package com.microinvent.identity.repository;
 
 import com.microinvent.identity.domain.User;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -47,4 +49,19 @@ public interface UserRepository extends JpaRepository<User, Integer> {
                    select 1 from UserWarehouse w where w.user = u and w.id.warehouseId = :warehouseId))
             """)
     Page<User> search(String keyword, String role, Boolean active, Integer warehouseId, Pageable pageable);
+
+    /**
+     * Người dùng đang hoạt động thấy được kho: được gán kho đó hoặc vai trò xem mọi kho. anyRole = true thì bỏ
+     * qua lọc vai trò (roles phải khác rỗng vì JPQL không nhận IN ()).
+     */
+    @EntityGraph(attributePaths = {"role", "warehouses"})
+    @Query("""
+            select distinct u from User u join u.role r
+            where u.active = true
+              and (r.allWarehouses = true or exists (
+                   select 1 from UserWarehouse w where w.user = u and w.id.warehouseId = :warehouseId))
+              and (:anyRole = true or r.code in :roles)
+            order by u.id
+            """)
+    List<User> findRecipientsOfWarehouse(Integer warehouseId, boolean anyRole, Collection<String> roles);
 }

@@ -69,7 +69,7 @@ spring:
             - id: sales
               uri: lb://sales-service
               predicates:
-                - Path=/api/v1/exports/**,/api/v1/sales-returns/**,/api/v1/payments/**,/api/v1/debts/**
+                - Path=/api/v1/exports/**,/api/v1/sales-returns/**,/api/v1/payments/**,/api/v1/debts/**,/api/v1/warranty/**
             - id: rental
               uri: lb://rental-service
               predicates:
