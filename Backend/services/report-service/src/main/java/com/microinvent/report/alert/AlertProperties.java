@@ -12,10 +12,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param pendingHours    phiếu chờ duyệt / xác nhận quá số giờ này thì nhắc
  * @param repeatHours     cảnh báo vẫn còn (chưa xử lý) thì nhắc lại sau số giờ này
  * @param maxPerRun       số cảnh báo gửi tối đa mỗi lượt mỗi tenant (phần còn lại gửi lượt sau)
+ * @param sendBudget      thời gian gửi tối đa mỗi lượt mỗi tenant – luôn ngắn hơn thời gian giữ khóa ShedLock của
+ *                        AlertJob để không có 2 instance cùng gửi
  */
 @ConfigurationProperties(prefix = "microinvent.alerts")
 public record AlertProperties(Duration interval, Integer holdWithinHours, Integer pendingHours, Integer repeatHours,
-        Integer maxPerRun) {
+        Integer maxPerRun, Duration sendBudget) {
 
     public AlertProperties {
         interval = interval == null ? Duration.ofMinutes(15) : interval;
@@ -23,5 +25,6 @@ public record AlertProperties(Duration interval, Integer holdWithinHours, Intege
         pendingHours = pendingHours == null ? 24 : pendingHours;
         repeatHours = repeatHours == null ? 24 : repeatHours;
         maxPerRun = maxPerRun == null ? 200 : maxPerRun;
+        sendBudget = sendBudget == null ? Duration.ofMinutes(5) : sendBudget;
     }
 }

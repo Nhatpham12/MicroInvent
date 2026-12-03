@@ -24,7 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <li>{@code receipt.confirmed} (procurement-service) → receipt_suppliers và điền NCC vào fact_stock_movements của
  * phiếu nhập đó.</li>
  * </ul>
- * Chống xử lý trùng: processed_events (eventId) trong cùng transaction, thêm khóa duy nhất theo dòng phiếu.
+ * Chống xử lý trùng: processed_events (eventId) trong cùng transaction, thêm khóa duy nhất theo dòng phiếu (không
+ * dùng INSERT IGNORE để lỗi dữ liệu vẫn báo ra thay vì ghi số sai). catalog lỗi lúc nhận event thì để trống nhóm
+ * sản phẩm, {@link #backfillProductGroups()} điền lại sau.
  */
 @Service
 public class ReadModelEventWriter {
@@ -90,9 +92,10 @@ public class ReadModelEventWriter {
             BigDecimal cost = money(line.get("unitCost")).multiply(q).setScale(2, RoundingMode.HALF_UP);
             CatalogClient.Product info = productInfo.get(productId);
             jdbc.update("""
-                    INSERT IGNORE INTO fact_sales (sale_date, warehouse_id, product_id, product_group_id, customer_id,
+                    INSERT INTO fact_sales (sale_date, warehouse_id, product_id, product_group_id, customer_id,
                            sales_user_id, source_type, source_id, line_no, qty, revenue, cost)
                     VALUES (?, ?, ?, ?, ?, ?, 'SALE', ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE source_id = source_id
                     """, Date.valueOf(day), warehouseId, productId, info == null ? null : info.groupId(),
                     toInt(p.get("customerId")), toInt(p.get("salesUserId")), slipId, lineNo, qty, revenue, cost);
         }
@@ -113,6 +116,27 @@ public class ReadModelEventWriter {
                      WHERE ref_type = 'RECEIPT' AND ref_id = ? AND supplier_id IS NULL
                     """, supplierId, receiptId);
         }
+    }
+
+    /**
+     * Điền product_group_id còn trống của fact_sales (catalog lỗi lúc nhận event). Chạy định kỳ cùng job read model.
+     * @return số dòng đã điền
+     */
+    public int backfillProductGroups() {
+        List<Integer> ids = jdbc.queryForList(
+                "SELECT DISTINCT product_id FROM fact_sales WHERE product_group_id IS NULL LIMIT "
+                        + CatalogClient.MAX_IDS, Integer.class);
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        int updated = 0;
+        for (CatalogClient.Product p : products.find(ids).values()) {
+            if (p.groupId() != null) {
+                updated += jdbc.update("UPDATE fact_sales SET product_group_id = ? "
+                        + "WHERE product_id = ? AND product_group_id IS NULL", p.groupId(), p.id());
+            }
+        }
+        return updated;
     }
 
     @SuppressWarnings("unchecked")

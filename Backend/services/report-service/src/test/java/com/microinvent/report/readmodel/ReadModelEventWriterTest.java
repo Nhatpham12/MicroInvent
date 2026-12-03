@@ -56,10 +56,10 @@ class ReadModelEventWriterTest {
 
         assertThat(writer.write(exported("SALE"), info)).isTrue();
 
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
                 eq(3), eq(5), eq(9), eq(7), eq(4), eq(12), eq(1), eq(2), eq(new BigDecimal("300001.00")),
                 eq(new BigDecimal("200000.00")));
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
                 eq(3), eq(5), eq(9), eq(7), eq(4), eq(12), eq(2), eq(1), eq(new BigDecimal("140000.00")),
                 eq(new BigDecimal("0.00")));
     }
@@ -96,6 +96,15 @@ class ReadModelEventWriterTest {
         verify(jdbc).update(contains("INSERT INTO receipt_suppliers"), eq(8), eq(2), eq(1),
                 eq(Date.valueOf(LocalDate.of(2026, 11, 29))));
         verify(jdbc).update(contains("UPDATE fact_stock_movements SET supplier_id"), eq(2), eq(8));
+    }
+
+    @Test
+    void backfillFillsMissingGroupsFromCatalog() {
+        when(jdbc.queryForList(contains("product_group_id IS NULL"), eq(Integer.class))).thenReturn(List.of(5, 6));
+        when(products.find(List.of(5, 6))).thenReturn(Map.of(5, new CatalogClient.Product(5, "SP05", "Chuột", 9)));
+        when(jdbc.update(contains("UPDATE fact_sales SET product_group_id"), eq(9), eq(5))).thenReturn(3);
+
+        assertThat(writer.backfillProductGroups()).isEqualTo(3);
     }
 
     @Test

@@ -8,7 +8,9 @@ import com.microinvent.report.client.NotificationClient;
 import com.microinvent.report.client.ProductLookup;
 import feign.FeignException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,8 +25,9 @@ import org.springframework.stereotype.Service;
  * Một lượt quét cảnh báo cho tenant hiện tại (T35, SRS 3.9):
  * <ol>
  * <li>Hỏi từng service nguồn {@code GET /internal/alerts} (service lỗi thì bỏ qua nguồn đó lượt này).</li>
- * <li>Chống trùng theo {@link AlertCandidate#key()} với bảng alert_states: chỉ gửi cảnh báo mới, hoặc còn tồn tại
- * quá {@code repeatHours} giờ thì nhắc lại.</li>
+ * <li>Chống trùng theo {@link AlertCandidate#key()} với bảng alert_states: chỉ gửi cảnh báo mới (hoặc lượt trước
+ * chưa gửi được), còn tồn tại quá {@code repeatHours} giờ thì nhắc lại. Trạng thái ghi trước khi gửi; mỗi lần gửi
+ * mang dedupeKey nên notification-service không tạo trùng khi report-service gửi lại sau lỗi hết thời gian chờ.</li>
  * <li>Gửi cho người dùng của kho (lọc theo vai trò) qua notification-service – đúng phạm vi kho được gán.</li>
  * <li>Nguồn quét thành công mà không còn báo một cảnh báo → xóa trạng thái để lần sau xảy ra lại thì gửi lại.</li>
  * </ol>
@@ -98,50 +101,52 @@ public class AlertService {
 
         Map<String, AlertStateDao.State> known = states.findBySources(found.keySet());
         LocalDateTime repeatBefore = runStart.minusHours(props.repeatHours());
-        List<Map.Entry<String, AlertCandidate>> toSend = new ArrayList<>();
+        List<Pending> toSend = new ArrayList<>();
         int total = 0;
         for (Map.Entry<String, Map<String, AlertCandidate>> src : found.entrySet()) {
             for (AlertCandidate c : src.getValue().values()) {
                 total++;
                 AlertStateDao.State st = known.get(c.key());
-                if (st == null || !st.lastSentAt().isAfter(repeatBefore)) {
-                    toSend.add(Map.entry(src.getKey(), c));
+                if (st == null) {
+                    // ghi "chưa gửi" trước: gửi lỗi / hết giờ chờ thì lượt sau gửi lại với cùng khóa chống trùng
+                    states.insertPending(src.getKey(), c, runStart);
+                    st = new AlertStateDao.State(c.key(), runStart, null, 0);
                 } else {
                     states.touch(c.key(), runStart);
+                }
+                if (st.lastSentAt() == null || !st.lastSentAt().isAfter(repeatBefore)) {
+                    toSend.add(new Pending(c, dedupeKey(st)));
                 }
             }
         }
 
         Map<Integer, CatalogClient.Product> names = products.find(toSend.stream()
-                .map(e -> e.getValue().productId()).filter(java.util.Objects::nonNull).toList());
+                .map(p -> p.candidate().productId()).filter(java.util.Objects::nonNull).toList());
+        Instant deadline = clock.instant().plus(props.sendBudget());
         int sent = 0;
-        boolean notificationDown = false;
-        for (Map.Entry<String, AlertCandidate> e : toSend) {
-            AlertCandidate c = e.getValue();
-            boolean deferred = notificationDown || sent >= props.maxPerRun();
-            if (!deferred) {
-                try {
-                    notifications.create(request(c, names));
-                    states.markSent(e.getKey(), c, runStart);
-                    sent++;
-                    continue;
-                } catch (FeignException ex) {
-                    if (ex.status() >= 400 && ex.status() < 500) {
-                        // dữ liệu cảnh báo bị từ chối (kho không tồn tại...): ghi như đã gửi để không thử lại mãi
-                        log.warn("notification-service từ chối cảnh báo {}: {}", c.key(), ex.toString());
-                        states.markSent(e.getKey(), c, runStart);
-                        continue;
-                    }
-                    log.warn("notification-service lỗi, dừng gửi lượt này: {}", ex.toString());
-                    notificationDown = true;
-                } catch (RuntimeException ex) {
-                    log.warn("notification-service lỗi, dừng gửi lượt này: {}", ex.toString());
-                    notificationDown = true;
-                }
+        for (Pending p : toSend) {
+            if (sent >= props.maxPerRun() || clock.instant().isAfter(deadline)) {
+                break; // phần còn lại vẫn ở trạng thái "chưa gửi", lượt sau gửi tiếp
             }
-            // chưa gửi được: cảnh báo đã biết thì giữ trạng thái (không bị xóa), cảnh báo mới thì gửi ở lượt sau
-            if (known.containsKey(c.key())) {
-                states.touch(c.key(), runStart);
+            AlertCandidate c = p.candidate();
+            try {
+                notifications.create(request(c, names, p.dedupeKey()));
+                states.markSent(c.key(), runStart);
+                sent++;
+            } catch (FeignException ex) {
+                int status = ex.status();
+                if (status == 400 || status == 409 || status == 422) {
+                    // dữ liệu của riêng cảnh báo này bị từ chối: giữ "chưa gửi" (không mất), gửi tiếp cảnh báo khác
+                    log.error("notification-service từ chối cảnh báo {} ({}), lượt sau thử lại: {}", c.key(), status,
+                            ex.contentUTF8());
+                    continue;
+                }
+                // 401/403/404 (sai cấu hình), 5xx, hết thời gian chờ: dừng lượt này, lượt sau gửi lại cùng khóa
+                log.warn("notification-service lỗi ({}), dừng gửi lượt này: {}", status, ex.toString());
+                break;
+            } catch (RuntimeException ex) {
+                log.warn("notification-service lỗi, dừng gửi lượt này: {}", ex.toString());
+                break;
             }
         }
 
@@ -156,7 +161,21 @@ public class AlertService {
         return c != null && c.type() != null && c.title() != null && c.warehouseId() != null && c.warehouseId() > 0;
     }
 
-    static NotificationClient.Request request(AlertCandidate c, Map<Integer, CatalogClient.Product> names) {
+    private record Pending(AlertCandidate candidate, String dedupeKey) {
+    }
+
+    private static final DateTimeFormatter KEY_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+
+    /**
+     * Khóa chống trùng của lần gửi sắp tới: cùng một lần xuất hiện (first_seen_at) và cùng lần gửi thứ n thì giống
+     * nhau, nên gửi lại sau khi hết thời gian chờ không tạo thêm thông báo; lần nhắc lại sau 24 giờ là khóa mới.
+     */
+    static String dedupeKey(AlertStateDao.State st) {
+        return st.key() + "@" + st.firstSeenAt().format(KEY_TIME) + "#" + (st.sendCount() + 1);
+    }
+
+    static NotificationClient.Request request(AlertCandidate c, Map<Integer, CatalogClient.Product> names,
+            String dedupeKey) {
         String product = null;
         if (c.productId() != null) {
             CatalogClient.Product p = names.get(c.productId());
@@ -164,7 +183,7 @@ public class AlertService {
         }
         return new NotificationClient.Request(c.warehouseId(), c.type(), truncate(fill(c.title(), product), 255),
                 fill(c.message(), product), c.refType(), c.refId(),
-                c.roles() == null || c.roles().isEmpty() ? null : c.roles());
+                c.roles() == null || c.roles().isEmpty() ? null : c.roles(), dedupeKey);
     }
 
     private static String fill(String text, String product) {

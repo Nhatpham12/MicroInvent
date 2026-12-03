@@ -14,7 +14,9 @@ import org.springframework.stereotype.Repository;
 
 /**
  * Câu đọc cho report-service (T35 cảnh báo, T36 read model) bằng JDBC: chỉ đọc, không đụng tới entity / luồng ghi
- * của tồn kho. Cột do DB tự ghi (updated_at) so với NOW() / CURDATE() của MySQL cho cùng múi giờ.
+ * của tồn kho. Cột do DB tự ghi (updated_at) so với NOW() / CURDATE() của MySQL cho cùng múi giờ. Thời điểm đọc ra
+ * bằng {@code getObject(LocalDateTime)} – đúng giờ ghi trong DB (giờ Việt Nam), không đổi theo múi giờ của JVM, nên
+ * ngày của biến động tồn không lệch khi JVM chạy UTC.
  */
 @Repository
 public class ReportSourceDao {
@@ -43,7 +45,7 @@ public class ReportSourceDao {
                    AND h.expires_at > ? AND h.expires_at <= ?
                  ORDER BY h.expires_at, h.id
                 """, (rs, i) -> new HoldRow(rs.getLong(1), rs.getInt(2), rs.getInt(3), rs.getString(4), rs.getInt(5),
-                rs.getString(6), toLocal(rs.getTimestamp(7))), Timestamp.valueOf(now),
+                rs.getString(6), rs.getObject(7, LocalDateTime.class)), Timestamp.valueOf(now),
                 Timestamp.valueOf(now.plusHours(withinHours)));
     }
 
@@ -129,7 +131,7 @@ public class ReportSourceDao {
                  WHERE m.created_at > ? OR (m.created_at = ? AND m.id > ?)
                  ORDER BY m.created_at, m.id
                  LIMIT ?
-                """, ReportSourceDao::movement, Timestamp.valueOf(since), Timestamp.valueOf(since), afterId, limit);
+                """, ReportSourceDao::movement, since, since, afterId, limit);
     }
 
     public record BalanceRow(Long id, Integer productId, Integer warehouseId, int qtyOnHand, int qtyHold,
@@ -152,8 +154,8 @@ public class ReportSourceDao {
     private static TransferRow transfer(ResultSet rs, int i) throws SQLException {
         java.sql.Date expected = rs.getDate(9);
         return new TransferRow(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5),
-                rs.getInt(6), rs.getString(7), toLocal(rs.getTimestamp(8)),
-                expected == null ? null : expected.toLocalDate(), toLocal(rs.getTimestamp(10)));
+                rs.getInt(6), rs.getString(7), rs.getObject(8, LocalDateTime.class),
+                expected == null ? null : expected.toLocalDate(), rs.getObject(10, LocalDateTime.class));
     }
 
     private static MovementRow movement(ResultSet rs, int i) throws SQLException {
@@ -163,10 +165,6 @@ public class ReportSourceDao {
         Integer supplierId = rs.wasNull() ? null : supplier;
         return new MovementRow(rs.getLong(1), rs.getInt(2), rs.getInt(3), stockItemId, rs.getString(5),
                 rs.getString(6), rs.getInt(7), rs.getInt(8), rs.getBigDecimal(9), supplierId, rs.getInt(11),
-                toLocal(rs.getTimestamp(12)));
-    }
-
-    private static LocalDateTime toLocal(Timestamp t) {
-        return t == null ? null : t.toLocalDateTime();
+                rs.getObject(12, LocalDateTime.class));
     }
 }
