@@ -115,8 +115,10 @@ public class DebtService {
                 continue;
             }
             JsonNode c = s.customer();
-            result.add(new OverdueDebtResponse(s.id(), s.code(), s.warehouseId(), s.customerId(), text(c, "code"),
-                    text(c, "name"), text(c, "phone"), s.exportDate(), due,
+            boolean retail = s.customerId() == null; // cùng cách hiển thị với /debts/customers
+            result.add(new OverdueDebtResponse(s.id(), s.code(), s.warehouseId(), s.customerId(),
+                    retail ? null : text(c, "code"), retail ? RETAIL_NAME : text(c, "name"),
+                    retail ? null : text(c, "phone"), s.exportDate(), due,
                     ChronoUnit.DAYS.between(s.exportDate().toLocalDate(), today),
                     Math.max(0, ChronoUnit.DAYS.between(due, today)), s.totalAmount(), s.paidAmount(),
                     s.outstanding()));

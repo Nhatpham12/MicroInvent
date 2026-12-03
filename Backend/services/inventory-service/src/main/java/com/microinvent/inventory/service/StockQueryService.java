@@ -166,7 +166,6 @@ public class StockQueryService {
                 .map(StockResult.Movement::of).toList();
     }
 
-    /** Trường sort lạ làm Hibernate lỗi khi dựng query (500) – chặn trước, trả 400. */
     /** DATETIME của MySQL chỉ từ năm 1000 tới 9999 ("đến ngày" còn cộng thêm 1 ngày); ngoài khoảng → 400. */
     private static void checkDate(String field, LocalDate date) {
         if (date != null && (date.getYear() < 1000 || !date.isBefore(LocalDate.of(9999, 12, 31)))) {
@@ -175,6 +174,7 @@ public class StockQueryService {
         }
     }
 
+    /** Trường sort lạ làm Hibernate lỗi khi dựng query (500) – chặn trước, trả 400. */
     private static void checkSort(Sort sort, Set<String> allowed) {
         for (Sort.Order order : sort) {
             if (!allowed.contains(order.getProperty())) {
