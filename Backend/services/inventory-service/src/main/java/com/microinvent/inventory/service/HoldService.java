@@ -145,7 +145,7 @@ public class HoldService {
     /** Nhả lượt giữ thủ công: trả lại tồn khả dụng, serial về AVAILABLE. Giữ cho chứng từ thì nhả qua chứng từ. */
     public HoldView release(Long id) {
         checkAccess(holds.findKey(id).orElseThrow(HoldService::notFound).getWarehouseId());
-        return view(finish(id, StockHold.Status.RELEASED));
+        return view(finish(id, StockHold.Status.RELEASED, false));
     }
 
     /**
@@ -155,27 +155,27 @@ public class HoldService {
      * @return true nếu đã nhả
      */
     public boolean expire(Long id) {
-        StockHoldRepository.HoldKey key = holds.findKey(id).orElse(null);
-        if (key == null) {
+        if (holds.findKey(id).isEmpty()) {
             return false;
         }
-        balances.lock(key.getProductId(), key.getWarehouseId());
-        StockHold h = holds.lockById(id).orElseThrow();
-        if (h.getStatus() != StockHold.Status.ACTIVE || h.getExpiresAt() == null
-                || h.getExpiresAt().isAfter(LocalDateTime.now(clock))) {
-            return false;
-        }
-        finish(id, StockHold.Status.EXPIRED);
-        return true;
+        return finish(id, StockHold.Status.EXPIRED, true) != null;
     }
 
-    /** Khóa dòng tồn → serial → lượt giữ rồi trả lại tồn khả dụng; kiểm lại còn ACTIVE sau khi khóa. */
-    private StockHold finish(Long id, StockHold.Status status) {
+    /**
+     * Khóa dòng tồn → serial → lượt giữ (mỗi thứ 1 lần) rồi trả lại tồn khả dụng; kiểm lại trạng thái sau khi khóa.
+     *
+     * @param onlyIfExpired job tự nhả: lượt giữ đã được nhả / gia hạn trong lúc chờ khóa thì bỏ qua, trả null
+     */
+    private StockHold finish(Long id, StockHold.Status status, boolean onlyIfExpired) {
         StockHoldRepository.HoldKey key = holds.findKey(id).orElseThrow(HoldService::notFound);
         StockBalance b = balances.lock(key.getProductId(), key.getWarehouseId()).orElseThrow();
         List<StockItem> units = key.getStockItemId() == null ? List.of()
                 : items.lockByIds(List.of(key.getStockItemId()));
         StockHold h = holds.lockById(id).orElseThrow(HoldService::notFound);
+        if (onlyIfExpired && (h.getRefType() != StockHold.RefType.MANUAL || h.getStatus() != StockHold.Status.ACTIVE
+                || h.getExpiresAt() == null || h.getExpiresAt().isAfter(LocalDateTime.now(clock)))) {
+            return null;
+        }
         requireManualActive(h);
         units.forEach(u -> {
             u.setStatus(StockItem.Status.AVAILABLE);
