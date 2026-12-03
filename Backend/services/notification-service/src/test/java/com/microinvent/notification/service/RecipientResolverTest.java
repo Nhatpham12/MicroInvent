@@ -31,7 +31,7 @@ class RecipientResolverTest {
 
     private static CreateNotificationRequest req(List<Integer> userIds, Integer warehouseId, List<String> roles) {
         return new CreateNotificationRequest(userIds, warehouseId, Notification.Type.DEBT_OVERDUE, "Nợ quá hạn",
-                null, "EXPORT_SLIP", 5, roles);
+                null, "EXPORT_SLIP", 5, roles, null);
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.microinvent.inventory.web;
 
 import com.microinvent.common.alert.AlertCandidate;
+import com.microinvent.common.exception.BusinessException;
+import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.ApiResponse;
 import com.microinvent.inventory.repository.ReportSourceDao;
 import com.microinvent.inventory.service.InventoryAlertService;
@@ -56,6 +58,11 @@ public class InternalReportSourceController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime since,
             @RequestParam(defaultValue = "0") @Min(0) long afterId,
             @RequestParam(defaultValue = "500") @Min(1) @Max(1000) int limit) {
+        // năm ngoài khoảng hợp lý (vd 0001, 99999) làm driver / MySQL lỗi → trả 400 thay vì 500
+        if (since.getYear() < 1970 || since.getYear() > 2999) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                    Map.of("since", "Thời điểm phải trong khoảng năm 1970–2999"));
+        }
         return ApiResponse.ok(dao.movementsAfter(since, afterId, limit));
     }
 
