@@ -1,6 +1,7 @@
 package com.microinvent.sales.web.dto;
 
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.microinvent.sales.config.SalesTime;
@@ -19,6 +20,10 @@ public class VietnamLocalDateTimeDeserializer extends JsonDeserializer<LocalDate
 
     @Override
     public LocalDateTime deserialize(JsonParser p, DeserializationContext ctx) throws IOException {
+        if (p.currentToken() != JsonToken.VALUE_STRING) {
+            // object / mảng / số: không âm thầm hiểu thành "bây giờ"
+            return (LocalDateTime) ctx.handleUnexpectedToken(LocalDateTime.class, p);
+        }
         String text = p.getValueAsString();
         if (text == null || text.isBlank()) {
             return null;

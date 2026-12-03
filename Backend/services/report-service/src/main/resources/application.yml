@@ -10,6 +10,11 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  task:
+    scheduling:
+      pool:
+        # AlertJob, nạp biến động tồn, chụp tồn chạy song song – 1 job lâu không chặn job khác
+        size: 4
   cloud:
     openfeign:
       client:
@@ -74,13 +79,14 @@ microinvent:
     pending-hours: 24          # phiếu chờ duyệt / xác nhận quá 24 giờ
     repeat-hours: 24           # cảnh báo chưa xử lý thì nhắc lại sau 24 giờ
     max-per-run: 200
+    send-budget: 5m            # mỗi lượt gửi tối đa 5 phút (khóa ShedLock giữ 30 phút)
   read-model:
     # T36: nạp biến động tồn từ inventory-service, chụp tồn cuối ngày
     movement-interval: 2m
     movement-overlap: 10m
     page-size: 500
     max-pages: 20
-    snapshot-cron: "0 55 23 * * *"
+    snapshot-cron: "0 55 * * * *"   # phút 55 mỗi giờ; bản 23:55 là tồn cuối ngày
   export:
     # T46: job xuất báo cáo Excel / PDF (#74–76). Nhiều instance → dir phải là volume dùng chung.
     dir: ${EXPORT_DIR:./data/exports}

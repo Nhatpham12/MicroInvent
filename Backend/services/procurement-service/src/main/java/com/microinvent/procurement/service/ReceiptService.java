@@ -150,7 +150,7 @@ public class ReceiptService {
         if (r.getStatus() != GoodsReceipt.Status.DRAFT) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chỉ xác nhận được phiếu nháp");
         }
-        downstream(() -> inventory.receive("RECEIPT:" + id + ":confirm", stockRequest(r)));
+        downstream(() -> inventory.receive(stockKey(r, "confirm"), stockRequest(r)));
         r.setStatus(GoodsReceipt.Status.CONFIRMED);
         r.setConfirmedBy(currentUserId());
         r.setConfirmedAt(LocalDateTime.now());
@@ -166,11 +166,21 @@ public class ReceiptService {
         }
         requireUnpaid(r, "hủy");
         if (r.getStatus() == GoodsReceipt.Status.CONFIRMED) {
-            downstream(() -> inventory.reverse("RECEIPT:" + id + ":cancel", stockRequest(r)));
+            downstream(() -> inventory.reverse(stockKey(r, "cancel"), stockRequest(r)));
             addEvent("receipt.cancelled", r);
         }
         r.setStatus(GoodsReceipt.Status.CANCELLED);
         return ReceiptResponse.of(r, true);
+    }
+
+    /**
+     * Idempotency-Key cố định của xác nhận / hủy (bấm lại chỉ cộng / đảo tồn 1 lần). Kèm thời điểm tạo phiếu: DB
+     * procurement tạo lại / khôi phục thì id phiếu lặp lại, khóa chỉ theo id trùng khóa cũ còn trong Redis (24h)
+     * → inventory trả kết quả cũ, không cộng tồn mà phiếu vẫn CONFIRMED.
+     */
+    static String stockKey(GoodsReceipt r, String action) {
+        String created = r.getCreatedAt() == null ? "" : ":" + r.getCreatedAt().toEpochSecond(java.time.ZoneOffset.UTC);
+        return "RECEIPT:" + r.getId() + created + ":" + action;
     }
 
     /** Phiếu đã có thanh toán: hủy / đổi dòng hàng làm kẹt tiền và sai payment_status → phải hoàn hết tiền trước. */

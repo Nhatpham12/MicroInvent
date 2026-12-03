@@ -36,3 +36,6 @@ microinvent:
     url-template: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/rental_%s?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Ho_Chi_Minh
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
+  internal:
+    # Bắt buộc đặt INTERNAL_API_KEY (report-service gọi /internal/alerts); profile dev có khóa mặc định.
+    api-key: ${INTERNAL_API_KEY}

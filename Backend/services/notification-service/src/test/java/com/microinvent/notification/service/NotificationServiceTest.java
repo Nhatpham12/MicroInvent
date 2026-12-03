@@ -3,9 +3,11 @@ package com.microinvent.notification.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,12 +79,23 @@ class NotificationServiceTest {
     void createSavesOneRowPerDistinctUserAndPushesWithTenant() {
         TenantContext.set("acme");
         int created = service.create(new CreateNotificationRequest(List.of(7, 8, 7), 1,
-                Notification.Type.LOW_STOCK, " Tồn thấp ", "ISR còn 1", "PRODUCT", 9, null));
+                Notification.Type.LOW_STOCK, " Tồn thấp ", "ISR còn 1", "PRODUCT", 9, null, null));
 
         assertThat(created).isEqualTo(2);
         verify(repo).saveAll(anyList());
         verify(pusher).push(eq("acme"), eq(7), any(NotificationResponse.class));
         verify(pusher, times(2)).push(eq("acme"), any(), any());
+    }
+
+    @Test
+    void createWithDedupeKeySkipsUsersWhoAlreadyHaveIt() {
+        when(repo.findUserIdsWithDedupeKey(eq("LOW_STOCK:1:PRODUCT:9@1#1"), anyCollection())).thenReturn(List.of(7));
+        int created = service.create(new CreateNotificationRequest(List.of(7, 8), 1, Notification.Type.LOW_STOCK,
+                "Tồn thấp", null, "PRODUCT", 9, null, " LOW_STOCK:1:PRODUCT:9@1#1 "));
+
+        assertThat(created).isEqualTo(1);
+        verify(pusher).push(any(), eq(8), any(NotificationResponse.class));
+        verify(pusher, never()).push(any(), eq(7), any(NotificationResponse.class));
     }
 
     @Test
