@@ -195,11 +195,11 @@ public class ReportSourceDao {
         }
         if (from != null) {
             sql.append(" AND t.created_at >= :from");
-            p.addValue("from", Timestamp.valueOf(from.atStartOfDay()));
+            p.addValue("from", from.atStartOfDay());
         }
         if (to != null) {
             sql.append(" AND t.created_at < :to");
-            p.addValue("to", Timestamp.valueOf(to.plusDays(1).atStartOfDay()));
+            p.addValue("to", to.plusDays(1).atStartOfDay());
         }
         if (fromWarehouseId != null) {
             sql.append(" AND t.from_warehouse_id = :fromWh");
