@@ -1,5 +1,6 @@
-# notification-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 28/11/2026.
-# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
+# notification-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 02/12/2026 – bản cuối W10 (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/notification (qua gateway), đổi servers về gateway.
+# Phụ trách: Nhật.
 openapi: 3.1.0
 info:
   title: MicroInvent – notification-service
@@ -180,18 +181,14 @@ components:
       properties:
         userIds:
           type: array
-          description: Người nhận. Có trường này thì phải khác rỗng (rỗng → 400); bỏ hẳn trường để gửi cho cả kho
-            theo warehouseId.
           items:
             type: integer
             format: int32
           maxItems: 500
-          minItems: 1
+          minItems: 0
         warehouseId:
           type: integer
           format: int32
-          minimum: 1
-          description: Kho của cảnh báo; không có userIds thì gửi cho mọi người dùng của kho (lọc roles). Kho sai → 400.
         type:
           type: string
           enum:

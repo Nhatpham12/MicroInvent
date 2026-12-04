@@ -1,0 +1,1748 @@
+# report-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 02/12/2026 – bản cuối W10 (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/report (qua gateway), đổi servers về gateway.
+# Phụ trách: Nhật.
+openapi: 3.1.0
+info:
+  title: MicroInvent – report-service
+  version: v1
+servers:
+- url: http://localhost:8080
+  description: api-gateway
+security:
+- bearerAuth: []
+paths:
+  /api/v1/reports/exports:
+    get:
+      tags:
+      - Xuất file báo cáo
+      summary: Các job xuất gần đây của tôi (mới nhất trước)
+      operationId: mine
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListJobView'
+    post:
+      tags:
+      - Xuất file báo cáo
+      summary: '#74 Tạo job xuất báo cáo .xlsx / .pdf'
+      description: 'Body: {reportType: inventory|import-export|revenue|profit|rentals|debts|warehouse-compare|transfers, format:
+        xlsx|pdf, params: {cùng tên query param của API báo cáo, vd from, to, warehouseIds, groupBy, period, by…}}. Trả 202
+        + job QUEUED; mỗi người tối đa 3 job đang chạy.'
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRequest'
+        required: true
+      responses:
+        '202':
+          description: Accepted
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseJobView'
+  /api/v1/admin/backups:
+    get:
+      tags:
+      - Backup
+      summary: '#71 Lịch sử backup (mới nhất trước), lọc status=RUNNING|SUCCESS|FAILED, triggerType=AUTO|MANUAL'
+      operationId: history
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: triggerType
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageResponseBackupView'
+    post:
+      tags:
+      - Backup
+      summary: '#72 Backup thủ công: mysqldump toàn bộ database của tenant, chạy nền'
+      description: 'Trả 202 + bản ghi RUNNING; FE gọi lại #71 để xem kết quả. Đang có bản khác chạy → 409.'
+      operationId: start
+      responses:
+        '202':
+          description: Accepted
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseBackupView'
+  /health:
+    get:
+      tags:
+      - health-controller
+      operationId: health
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseMapStringObject'
+  /api/v1/reports/warehouses/compare:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#68 So sánh kho: tồn, giá trị tồn (tại date) và doanh thu, SL xuất bán (from–to) từng kho'
+      operationId: compare
+      parameters:
+      - name: date
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseCompareReport'
+  /api/v1/reports/transfers:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#69 Lịch sử điều chuyển theo kho đi / đến, sản phẩm, ngày tạo, trạng thái; kèm số phiếu đang trên đường, quá
+        hạn, sai lệch'
+      operationId: transfers
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: fromWarehouseId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: toWarehouseId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: productId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: statuses
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      - name: overdueDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 3
+          maximum: 365
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseTransferReport'
+  /api/v1/reports/revenue:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#64 Doanh thu ?period=day|week|month|quarter|year&by=total|product|customer|employee|warehouse (bán + thuê
+        + phí đổi trả − hàng trả lại)'
+      operationId: revenue
+      parameters:
+      - name: period
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: by
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 100
+          maximum: 1000
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseRevenueReport'
+  /api/v1/reports/rentals:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#66 Cho thuê: hàng đang thuê / mượn (kèm kho xuất), tiền thuê đã thu, tình trạng state=RETURNED|NOT_RETURNED|OVERDUE;
+        rentalType=RENT|LOAN'
+      operationId: rentals
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: rentalType
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseRentalReport'
+  /api/v1/reports/profit:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#65 Lợi nhuận = doanh thu − giá vốn (cùng tham số với doanh thu, nhóm lãi cao nhất trước)'
+      operationId: profit
+      parameters:
+      - name: period
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: by
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 100
+          maximum: 1000
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseRevenueReport'
+  /api/v1/reports/inventory:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#62 Tồn kho theo thời điểm: 6 cột tồn + giá trị; groupBy=detail|product|warehouse|group|total; date bỏ trống
+        = hiện tại, ngày trước = ảnh chụp cuối ngày'
+      operationId: inventory
+      parameters:
+      - name: date
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: groupId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: productId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: groupBy
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: hideZero
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseStockReport'
+  /api/v1/reports/import-export:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#63 Nhập / xuất: nhập mua theo importBy=supplier|product|warehouse|total, xuất bán theo exportBy=customer|product|warehouse|employee|total,
+        kèm số liệu từng ngày; không tính chuyển kho'
+      operationId: importExport
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: importBy
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: exportBy
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 100
+          maximum: 1000
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseImportExportReport'
+  /api/v1/reports/exports/{jobId}:
+    get:
+      tags:
+      - Xuất file báo cáo
+      summary: '#75 Trạng thái job (QUEUED / RUNNING / DONE / FAILED / EXPIRED) + link tải khi DONE'
+      operationId: get
+      parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseJobView'
+  /api/v1/reports/exports/{jobId}/download:
+    get:
+      tags:
+      - Xuất file báo cáo
+      summary: '#76 Tải file đã xuất (FE gọi bằng fetch kèm token rồi lưu blob)'
+      operationId: download
+      parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
+  /api/v1/reports/debts:
+    get:
+      tags:
+      - Báo cáo
+      summary: '#67 Công nợ: phải thu tiền bán (khách nợ nhiều nhất, phiếu quá hạn) + tiền thuê chưa thu, đã trừ tiền cọc;
+        overdueDays bỏ trống = cấu hình DEBT_OVERDUE_DAYS'
+      operationId: debts
+      parameters:
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: overdueDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          maximum: 3650
+          minimum: 1
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+          maximum: 500
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseDebtReport'
+  /api/v1/dashboard:
+    get:
+      tags:
+      - Dashboard
+      summary: Tổng tồn, doanh thu hôm nay, biểu đồ nhập / xuất (days ngày, mặc định 7), hàng đang chuyển đến, phiếu chuyển
+        chờ duyệt, cảnh báo – theo warehouseIds hoặc toàn bộ phạm vi người xem
+      operationId: dashboard
+      parameters:
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: days
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 7
+          maximum: 366
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseDashboard'
+  /api/v1/audit-logs:
+    get:
+      tags:
+      - Nhật ký thao tác
+      summary: '#73 Tra cứu nhật ký: ai, thao tác gì, tại kho nào, khi nào'
+      description: Lọc theo from/to (yyyy-MM-dd, gồm 2 đầu), userId, username (đầu chuỗi), warehouseIds, service, action (CREATE,
+        UPDATE, CONFIRM…), entity (PRODUCT, RECEIPT…), entityId. Mới nhất trước (sort=asc để đảo). MANAGER chỉ thấy nhật ký
+        của kho được gán.
+      operationId: search
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: userId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: username
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: service
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: entity
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: entityId
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageResponseAuditLogView'
+  /api/v1/audit-logs/{id}:
+    get:
+      tags:
+      - Nhật ký thao tác
+      summary: Chi tiết một dòng nhật ký (dữ liệu trước / sau)
+      operationId: get_1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseAuditLogView'
+components:
+  schemas:
+    CreateRequest:
+      type: object
+      properties:
+        reportType:
+          type: string
+        format:
+          type: string
+        params:
+          type: object
+          additionalProperties: {}
+    ApiError:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details: {}
+    ApiResponseJobView:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/JobView'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    JobView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        reportType:
+          type: string
+        format:
+          type: string
+        status:
+          type: string
+        params:
+          type: object
+          additionalProperties: {}
+        fileName:
+          type: string
+        fileSize:
+          type: integer
+          format: int64
+        downloadUrl:
+          type: string
+        error:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    ApiResponseBackupView:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/BackupView'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    BackupView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        triggerType:
+          type: string
+        status:
+          type: string
+        fileName:
+          type: string
+        fileExists:
+          type: boolean
+        databases:
+          type: array
+          items:
+            type: string
+        sizeBytes:
+          type: integer
+          format: int64
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        durationSeconds:
+          type: integer
+          format: int64
+        triggeredBy:
+          type: integer
+          format: int32
+        error:
+          type: string
+    ApiResponseMapStringObject:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          additionalProperties: {}
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    ApiResponseCompareReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/CompareReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    CompareReport:
+      type: object
+      properties:
+        stockDate:
+          type: string
+          format: date
+        stockSource:
+          type: string
+          enum:
+          - LIVE
+          - SNAPSHOT
+          - NONE
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        warehouses:
+          type: array
+          items:
+            $ref: '#/components/schemas/WarehouseCompare'
+    WarehouseCompare:
+      type: object
+      properties:
+        warehouseId:
+          type: integer
+          format: int32
+        warehouseCode:
+          type: string
+        warehouseName:
+          type: string
+        productCount:
+          type: integer
+          format: int64
+        onHand:
+          type: integer
+          format: int64
+        available:
+          type: integer
+          format: int64
+        inTransitIn:
+          type: integer
+          format: int64
+        rentedLoaned:
+          type: integer
+          format: int64
+        stockValue:
+          type: number
+        exportQty:
+          type: integer
+          format: int64
+        salesRevenue:
+          type: number
+        totalRevenue:
+          type: number
+    ApiResponseTransferReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/TransferReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    Transfer:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        status:
+          type: string
+        fromWarehouseId:
+          type: integer
+          format: int32
+        toWarehouseId:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+        shippedAt:
+          type: string
+          format: date-time
+        expectedDate:
+          type: string
+          format: date
+        receivedAt:
+          type: string
+          format: date-time
+        totalValue:
+          type: number
+    TransferItem:
+      type: object
+      properties:
+        transferId:
+          type: integer
+          format: int32
+        productId:
+          type: integer
+          format: int32
+        productCode:
+          type: string
+        productName:
+          type: string
+        qtySent:
+          type: integer
+          format: int32
+        qtyReceived:
+          type: integer
+          format: int32
+    TransferReport:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        summary:
+          $ref: '#/components/schemas/TransferSummary'
+        transfers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferRow'
+    TransferRow:
+      type: object
+      properties:
+        transfer:
+          $ref: '#/components/schemas/Transfer'
+        fromWarehouseCode:
+          type: string
+        toWarehouseCode:
+          type: string
+        overdue:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferItem'
+    TransferSummary:
+      type: object
+      properties:
+        total:
+          type: integer
+          format: int32
+        inTransit:
+          type: integer
+          format: int32
+        overdue:
+          type: integer
+          format: int32
+        discrepancy:
+          type: integer
+          format: int32
+        byStatus:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int32
+        qtySent:
+          type: integer
+          format: int64
+        qtyReceived:
+          type: integer
+          format: int64
+    Amounts:
+      type: object
+      properties:
+        qty:
+          type: integer
+          format: int64
+        revenue:
+          type: number
+        cost:
+          type: number
+        profit:
+          type: number
+        margin:
+          type: number
+    ApiResponseRevenueReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/RevenueReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    Bucket:
+      type: object
+      properties:
+        bucket:
+          type: string
+        start:
+          type: string
+          format: date
+        amounts:
+          $ref: '#/components/schemas/Amounts'
+    Group:
+      type: object
+      properties:
+        key:
+          type: integer
+          format: int32
+        code:
+          type: string
+        name:
+          type: string
+        amounts:
+          $ref: '#/components/schemas/Amounts'
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/Bucket'
+    RevenueReport:
+      type: object
+      properties:
+        period:
+          type: string
+          enum:
+          - DAY
+          - WEEK
+          - MONTH
+          - QUARTER
+          - YEAR
+        by:
+          type: string
+          enum:
+          - TOTAL
+          - PRODUCT
+          - CUSTOMER
+          - EMPLOYEE
+          - WAREHOUSE
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        totals:
+          $ref: '#/components/schemas/Amounts'
+        bySourceType:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Amounts'
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/Bucket'
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/Group'
+    ApiResponseRentalReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/RentalReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    RentalContract:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        rentalType:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        customerName:
+          type: string
+        startDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        status:
+          type: string
+        state:
+          type: string
+        overdueDays:
+          type: integer
+          format: int64
+        depositAmount:
+          type: number
+        totalRent:
+          type: number
+        penaltyAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        paymentStatus:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RentalItem'
+    RentalItem:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int32
+        productCode:
+          type: string
+        productName:
+          type: string
+        qty:
+          type: integer
+          format: int32
+        returnedQty:
+          type: integer
+          format: int32
+        dailyRate:
+          type: number
+    RentalReport:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        summary:
+          $ref: '#/components/schemas/RentalSummary'
+        contracts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RentalRow'
+    RentalRow:
+      type: object
+      properties:
+        contract:
+          $ref: '#/components/schemas/RentalContract'
+        warehouseCode:
+          type: string
+        warehouseName:
+          type: string
+    RentalSummary:
+      type: object
+      properties:
+        contracts:
+          type: integer
+          format: int32
+        notReturned:
+          type: integer
+          format: int32
+        overdue:
+          type: integer
+          format: int32
+        returned:
+          type: integer
+          format: int32
+        outstandingQty:
+          type: integer
+          format: int64
+        totalRent:
+          type: number
+        penalty:
+          type: number
+        rentCollected:
+          type: number
+        outstanding:
+          type: number
+        depositHeld:
+          type: number
+        rentRevenue:
+          type: number
+    ApiResponseStockReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/StockReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    StockLine:
+      type: object
+      properties:
+        warehouseId:
+          type: integer
+          format: int32
+        warehouseCode:
+          type: string
+        warehouseName:
+          type: string
+        productId:
+          type: integer
+          format: int32
+        productCode:
+          type: string
+        productName:
+          type: string
+        unit:
+          type: string
+        groupId:
+          type: integer
+          format: int32
+        groupName:
+          type: string
+        productCount:
+          type: integer
+          format: int32
+        onHand:
+          type: integer
+          format: int64
+        hold:
+          type: integer
+          format: int64
+        available:
+          type: integer
+          format: int64
+        rentedLoaned:
+          type: integer
+          format: int64
+        inTransitIn:
+          type: integer
+          format: int64
+        damaged:
+          type: integer
+          format: int64
+        value:
+          type: number
+    StockReport:
+      type: object
+      properties:
+        requestedDate:
+          type: string
+          format: date
+        dataDate:
+          type: string
+          format: date
+        source:
+          type: string
+          enum:
+          - LIVE
+          - SNAPSHOT
+          - NONE
+        groupBy:
+          type: string
+          enum:
+          - DETAIL
+          - PRODUCT
+          - WAREHOUSE
+          - GROUP
+          - TOTAL
+        totals:
+          $ref: '#/components/schemas/StockLine'
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockLine'
+    ApiResponseImportExportReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/ImportExportReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    DailyFlow:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        importQty:
+          type: integer
+          format: int64
+        importValue:
+          type: number
+        exportQty:
+          type: integer
+          format: int64
+        exportValue:
+          type: number
+    ImportExportReport:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        imports:
+          $ref: '#/components/schemas/Side'
+        exports:
+          $ref: '#/components/schemas/Side'
+        daily:
+          type: array
+          items:
+            $ref: '#/components/schemas/DailyFlow'
+    Line:
+      type: object
+      properties:
+        key:
+          type: integer
+          format: int32
+        code:
+          type: string
+        name:
+          type: string
+        qty:
+          type: integer
+          format: int64
+        amount:
+          type: number
+    Side:
+      type: object
+      properties:
+        by:
+          type: string
+        totalQty:
+          type: integer
+          format: int64
+        totalAmount:
+          type: number
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+    ApiResponseListJobView:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobView'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    ApiResponseDebtReport:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/DebtReport'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    CustomerDebt:
+      type: object
+      properties:
+        customerId:
+          type: integer
+          format: int32
+        customerCode:
+          type: string
+        customerName:
+          type: string
+        phone:
+          type: string
+        slipCount:
+          type: integer
+          format: int32
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        depositRemaining:
+          type: number
+        netOutstanding:
+          type: number
+        overdueAmount:
+          type: number
+        overdueSlipCount:
+          type: integer
+          format: int32
+        oldestExportDate:
+          type: string
+          format: date
+    DebtReport:
+      type: object
+      properties:
+        sales:
+          $ref: '#/components/schemas/ReceivableSummary'
+        rentals:
+          $ref: '#/components/schemas/RentalDebt'
+        totalNetOutstanding:
+          type: number
+        unavailable:
+          type: array
+          items:
+            type: string
+    OverdueSlip:
+      type: object
+      properties:
+        slipId:
+          type: integer
+          format: int32
+        slipCode:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        customerCode:
+          type: string
+        customerName:
+          type: string
+        phone:
+          type: string
+        exportDate:
+          type: string
+          format: date-time
+        dueDate:
+          type: string
+          format: date
+        daysSinceExport:
+          type: integer
+          format: int64
+        daysOverdue:
+          type: integer
+          format: int64
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+    ReceivableSummary:
+      type: object
+      properties:
+        overdueDays:
+          type: integer
+          format: int32
+        customerCount:
+          type: integer
+          format: int32
+        slipCount:
+          type: integer
+          format: int32
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        depositRemaining:
+          type: number
+        netOutstanding:
+          type: number
+        overdueAmount:
+          type: number
+        overdueSlipCount:
+          type: integer
+          format: int32
+        overdueCustomerCount:
+          type: integer
+          format: int32
+        topCustomers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerDebt'
+        overdueSlips:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverdueSlip'
+    RentalDebt:
+      type: object
+      properties:
+        contracts:
+          type: integer
+          format: int32
+        outstanding:
+          type: number
+        depositHeld:
+          type: number
+        netOutstanding:
+          type: number
+        topContracts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RentalContract'
+    AlertCard:
+      type: object
+      properties:
+        total:
+          type: integer
+          format: int32
+        byType:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int32
+    ApiResponseDashboard:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/Dashboard'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    Dashboard:
+      type: object
+      properties:
+        warehouseIds:
+          type: array
+          items:
+            type: integer
+            format: int32
+        stock:
+          $ref: '#/components/schemas/StockCard'
+        revenueToday:
+          $ref: '#/components/schemas/RevenueCard'
+        importExport:
+          type: array
+          items:
+            $ref: '#/components/schemas/DailyFlow'
+        transfers:
+          $ref: '#/components/schemas/TransferCounts'
+        alerts:
+          $ref: '#/components/schemas/AlertCard'
+        unavailable:
+          type: array
+          items:
+            type: string
+    RevenueCard:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        total:
+          $ref: '#/components/schemas/Amounts'
+        byWarehouse:
+          type: object
+          additionalProperties:
+            type: number
+    StockCard:
+      type: object
+      properties:
+        productCount:
+          type: integer
+          format: int64
+        onHand:
+          type: integer
+          format: int64
+        available:
+          type: integer
+          format: int64
+        hold:
+          type: integer
+          format: int64
+        inTransitIn:
+          type: integer
+          format: int64
+        rentedLoaned:
+          type: integer
+          format: int64
+        damaged:
+          type: integer
+          format: int64
+        value:
+          type: number
+    TransferCounts:
+      type: object
+      properties:
+        incomingTransfers:
+          type: integer
+          format: int32
+        incomingQty:
+          type: integer
+          format: int32
+        pendingApproval:
+          type: integer
+          format: int32
+    ApiResponsePageResponseAuditLogView:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/PageResponseAuditLogView'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    AuditLogView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        userId:
+          type: integer
+          format: int32
+        username:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        warehouseCode:
+          type: string
+        warehouseName:
+          type: string
+        service:
+          type: string
+        action:
+          type: string
+        entity:
+          type: string
+        entityId:
+          type: string
+        before:
+          $ref: '#/components/schemas/JsonNode'
+        after:
+          $ref: '#/components/schemas/JsonNode'
+        ipAddress:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    JsonNode: {}
+    PageResponseAuditLogView:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogView'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+    ApiResponseAuditLogView:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/AuditLogView'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    ApiResponsePageResponseBackupView:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/PageResponseBackupView'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    PageResponseBackupView:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/BackupView'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
