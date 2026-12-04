@@ -62,7 +62,8 @@ class StockMovementLoaderTest {
                 m(42, T.plusSeconds(5), -1)));
         when(inventory.movements("2026-12-01T10:00:05", 42, 2)).thenReturn(page());
 
-        assertThat(loader.loadForCurrentTenant()).isEqualTo(3);
+        assertThat(loader.loadForCurrentTenant()).isEqualTo(2); // 41, 42 sau mốc; 38 nhặt lại không tính
+        verify(jdbc, org.mockito.Mockito.times(2)).batchUpdate(anyString(), anyList());
         verify(cursors).save("stock-movements", new EtlCursorDao.Cursor(T.plusSeconds(5), 42));
         verify(cursors, never()).save("stock-movements", new EtlCursorDao.Cursor(T.minusMinutes(1), 38));
     }

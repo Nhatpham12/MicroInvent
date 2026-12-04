@@ -8,8 +8,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -48,8 +50,7 @@ public class ReportSourceDao {
                    AND h.expires_at > ? AND h.expires_at <= ?
                  ORDER BY h.expires_at, h.id
                 """, (rs, i) -> new HoldRow(rs.getLong(1), rs.getInt(2), rs.getInt(3), rs.getString(4), rs.getInt(5),
-                rs.getString(6), rs.getObject(7, LocalDateTime.class)), Timestamp.valueOf(now),
-                Timestamp.valueOf(now.plusHours(withinHours)));
+                rs.getString(6), rs.getObject(7, LocalDateTime.class)), now, now.plusHours(withinHours));
     }
 
     public record TransferRow(Integer id, String code, String status, Integer fromWarehouseId, String fromCode,
@@ -112,6 +113,11 @@ public class ReportSourceDao {
             m.put(rs.getInt(1), rs.getString(2));
         });
         return m;
+    }
+
+    /** Kho đang hoạt động – kho SUSPENDED / CLOSED không nhập hàng nên không nhắc tồn dưới ngưỡng. */
+    public Set<Integer> activeWarehouseIds() {
+        return new HashSet<>(jdbc.queryForList("SELECT id FROM warehouses WHERE status = 'ACTIVE'", Integer.class));
     }
 
     // ------------------------------------------------------------------ read model (T36)

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class ReadModelEventWriterTest {
@@ -72,9 +73,37 @@ class ReadModelEventWriterTest {
 
     @Test
     void duplicateEventIsSkipped() {
-        when(jdbc.update(contains("processed_events"), anyString())).thenReturn(0);
+        when(jdbc.update(contains("processed_events"), anyString())).thenThrow(new DuplicateKeyException("dup"));
         assertThat(writer.write(exported("SALE"), Map.of())).isFalse();
         verify(jdbc, never()).update(contains("fact_sales"), any(Object[].class));
+    }
+
+    @Test
+    void processedEventsDoesNotUseInsertIgnore() {
+        writer.write(exported("SALE"), Map.of());
+        verify(jdbc).update("INSERT INTO processed_events (event_id) VALUES (?)", "e1");
+    }
+
+    @Test
+    void wrongNumbersGoToDlqInsteadOfBeingWritten() {
+        for (Object qty : List.of(3_000_000_000L, 1.5, "abc", 0, -2)) {
+            DomainEvent e = exported("SALE");
+            e.payload().put("lines", List.of(Map.of("productId", 5, "qty", qty, "unitPrice", 1000)));
+            assertThatThrownBy(() -> writer.write(e, Map.of())).as("qty=%s", qty)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        DomainEvent huge = exported("SALE");
+        huge.payload().put("lines", List.of(Map.of("productId", 5, "qty", 1, "unitPrice", "1e400000000")));
+        assertThatThrownBy(() -> writer.write(huge, Map.of())).isInstanceOf(IllegalArgumentException.class);
+        verify(jdbc, never()).update(contains("fact_sales"), any(Object[].class));
+    }
+
+    @Test
+    void tooLongEventIdIsRejectedNotTruncated() {
+        DomainEvent e = exported("SALE");
+        DomainEvent longId = new DomainEvent("x".repeat(101), e.eventType(), e.tenantId(), e.aggregateId(),
+                e.occurredAt(), e.payload());
+        assertThatThrownBy(() -> writer.write(longId, Map.of())).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
