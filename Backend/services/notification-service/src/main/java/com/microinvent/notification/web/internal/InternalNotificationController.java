@@ -6,6 +6,7 @@ import com.microinvent.notification.service.RecipientResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +33,9 @@ public class InternalNotificationController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<Map<String, Integer>> create(@Valid @RequestBody CreateNotificationRequest req) {
-        return ApiResponse.ok(Map.of("created", service.create(req, recipients.resolve(req))));
+        // recipients: số người nhận khớp (kể cả người đã nhận cùng dedupeKey) – 0 = kho chưa có ai phù hợp
+        List<Integer> users = recipients.resolve(req);
+        return ApiResponse.ok(Map.of("created", service.create(req, users),
+                "recipients", (int) users.stream().distinct().count()));
     }
 }

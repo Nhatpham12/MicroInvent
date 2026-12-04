@@ -6,6 +6,7 @@ import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.event.DomainEvent;
 import com.microinvent.report.config.ReportTime;
+import com.microinvent.report.messaging.EventValues;
 import jakarta.servlet.http.HttpServletRequest;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -22,8 +23,9 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
- * Ghi audit_logs từ event audit.log. Chống xử lý trùng bằng bảng processed_events (INSERT IGNORE theo eventId)
- * trong cùng transaction với dòng nhật ký. Dùng JDBC thay vì JPA vì cột before/after là JSON.
+ * Ghi audit_logs từ event audit.log. Chống xử lý trùng bằng bảng processed_events (theo eventId,
+ * {@link EventValues#markProcessed}) trong cùng transaction với dòng nhật ký. Dùng JDBC thay vì JPA vì cột
+ * before/after là JSON.
  */
 @Service
 public class AuditLogWriter {
@@ -84,8 +86,7 @@ public class AuditLogWriter {
     /** @return false nếu event đã xử lý trước đó (bỏ qua) */
     @Transactional
     public boolean write(DomainEvent event) {
-        int fresh = jdbc.update("INSERT IGNORE INTO processed_events (event_id) VALUES (?)", event.eventId());
-        if (fresh == 0) {
+        if (!EventValues.markProcessed(jdbc, event.eventId())) {
             return false;
         }
         Map<String, Object> p = event.payload() == null ? Map.of() : event.payload();
@@ -129,17 +130,7 @@ public class AuditLogWriter {
     }
 
     private static Integer toInt(Object v) {
-        if (v == null) {
-            return null;
-        }
-        if (v instanceof Number n) {
-            return n.intValue();
-        }
-        try {
-            return Integer.valueOf(v.toString().trim());
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        return EventValues.toInt(v);
     }
 
     static String truncate(String s, int max) {
