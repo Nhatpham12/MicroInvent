@@ -48,6 +48,8 @@ thành `FAILED`.
   procurement, sales, rental, report, notification, file), nén `.sql.gz`. Giữ 14 ngày (`BACKUP_RETENTION_DAYS`).
 - Docker: image report-service cài sẵn `mysql-client`; file nằm ở `Backend/backups/<tenant>/` trên máy chạy compose.
 - Khôi phục: `gunzip -c backup_tigernet_....sql.gz | mysql -uroot -p` (file có sẵn `CREATE DATABASE` + `USE`).
+  Sau khi khôi phục chạy `redis-cli FLUSHALL`: Redis còn khóa idempotency (24 giờ) theo id phiếu, phiếu tạo lại trùng id
+  sẽ bị coi là đã xử lý và không cộng/trừ tồn.
   Lưu ý: bản backup chứa cả bảng `backup_logs` / `shedlock` của chính nó, nên sau khi khôi phục bản ghi backup lúc đó
   hiện `RUNNING` và nút backup báo bận tối đa 35 phút rồi tự hết.
 - Biến môi trường: `BACKUP_DIR`, `BACKUP_DB_USERNAME` / `BACKUP_DB_PASSWORD` (mặc định = `DB_USERNAME` /

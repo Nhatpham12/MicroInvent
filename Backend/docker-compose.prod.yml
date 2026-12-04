@@ -1,0 +1,108 @@
+# Deploy demo trên VPS (T52) – dùng KÈM docker-compose.yml:
+#   cp deploy/.env.prod.example .env   # rồi điền DOMAIN, khóa bí mật, mật khẩu
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile seed run --rm seed   # dữ liệu demo
+# (hoặc gọn hơn: ./deploy/deploy.sh up | seed | logs | ps | down). Hướng dẫn đầy đủ: Docs/deploy/huong-dan-deploy.md
+#
+# Khác bản dev:
+#  - Chỉ mở cổng 80/443 (Caddy: tự xin chứng chỉ HTTPS Let's Encrypt cho DOMAIN, phục vụ FE build sẵn,
+#    proxy /api, /ws, /swagger-ui về api-gateway). MySQL, RabbitMQ, Redis, Eureka, service không ra Internet.
+#  - Không chạy profile dev: bắt buộc JWT_SECRET, INTERNAL_API_KEY, CATALOG_ENCRYPTION_KEY; admin đầu tiên tạo từ
+#    BOOTSTRAP_ADMIN_PASSWORD. restart: unless-stopped, giới hạn heap JVM để 11 JVM vừa VPS 8 GB.
+#  - Cần Docker Compose >= 2.24 (cú pháp !reset).
+
+x-java: &java
+  restart: unless-stopped
+  environment:
+    SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+    JAVA_TOOL_OPTIONS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:MaxMetaspaceSize=192m -Xss512k -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError}
+    TZ: Asia/Ho_Chi_Minh
+
+services:
+  mysql:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Đặt MYSQL_ROOT_PASSWORD trong .env}
+
+  redis:
+    restart: unless-stopped
+    ports: !reset []
+
+  rabbitmq:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Đặt RABBITMQ_USER trong .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Đặt RABBITMQ_PASSWORD trong .env}
+
+  # Hộp thư bắt email OTP (quên mật khẩu) để demo – xem tại https://DOMAIN/mailpit/ (đăng nhập MAILPIT_UI_AUTH).
+  # Dùng SMTP thật thì đổi MAIL_HOST/MAIL_PORT/MAIL_USERNAME/MAIL_PASSWORD trong .env, dịch vụ này để nguyên cũng được.
+  mailpit:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      MP_WEBROOT: mailpit
+      MP_UI_AUTH: ${MAILPIT_UI_AUTH:?Đặt MAILPIT_UI_AUTH=user:matkhau trong .env}
+      MP_MAX_MESSAGES: 500
+
+  discovery-server:
+    <<: *java
+    ports: !reset []
+  api-gateway:
+    <<: *java
+    ports: !reset []
+  tenant-service:
+    <<: *java
+    ports: !reset []
+  identity-service: *java
+  catalog-service: *java          # CATALOG_IMAGE_DIR, EXPORT_DIR... giữ từ docker-compose.yml (compose gộp environment)
+  inventory-service: *java
+  procurement-service: *java
+  sales-service: *java
+  rental-service: *java
+  report-service: *java
+  notification-service: *java
+  file-service: *java
+
+  # Cổng vào duy nhất: FE (React build) + reverse proxy + HTTPS tự động.
+  web:
+    build:
+      context: ../Frontend
+    image: microinvent/web
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Đặt DOMAIN (vd demo.tenmien.vn) trong .env}
+      ACME_EMAIL: ${ACME_EMAIL:?Đặt ACME_EMAIL (email nhận thông báo chứng chỉ Let's Encrypt) trong .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api-gateway
+      - mailpit
+
+  # Nạp dữ liệu demo 3 kho qua API (chỉ chạy khi gọi --profile seed). Chạy lại an toàn.
+  seed:
+    image: python:3.12-alpine
+    profiles: ["seed"]
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
+      TENANT: ${DEFAULT_TENANT:-tigernet}
+      ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Đặt BOOTSTRAP_ADMIN_PASSWORD trong .env}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo@1234}
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./deploy/seed:/seed:ro
+    command: ["python", "-I", "/seed/seed_demo.py"]
+    depends_on:
+      - api-gateway
+
+volumes:
+  caddy-data:
+  caddy-config:

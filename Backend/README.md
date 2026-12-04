@@ -76,7 +76,8 @@ Sinh khóa: `openssl rand -base64 48`. Máy dev bật profile `dev` (`SPRING_PRO
 chạy `spring-boot:run` thì thêm `-Dspring-boot.run.profiles=dev`) để dùng khóa dev trong `application-dev.yml`.
 
 Tài khoản demo chỉ có khi chạy profile `dev` (migration `db/dev-seed/V4__seed_demo_users.sql`, tenant `tigernet`). Môi trường
-thật không có tài khoản nào, phải tạo admin đầu tiên riêng. DB dev đã chạy bản V3 cũ (có user) thì tạo lại DB hoặc `flyway repair`:
+thật không có tài khoản nào: đặt `BOOTSTRAP_ADMIN_PASSWORD` (+ `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_EMAIL`) thì
+identity-service tự tạo ADMIN đầu tiên cho tenant chưa có ADMIN nào (đã có thì bỏ qua, không đổi mật khẩu). DB dev đã chạy bản V3 cũ (có user) thì tạo lại DB hoặc `flyway repair`:
 
 | Username | Mật khẩu | Vai trò | Kho |
 |---|---|---|---|
@@ -116,6 +117,19 @@ Hoặc chạy cả hệ thống: `docker compose up -d --build`.
 report-service (W8): file xuất báo cáo lưu ở `EXPORT_DIR`, backup ở `BACKUP_DIR` (mặc định `./data/...`). Chạy bằng
 `mvnw` trên Windows thì backup cần `mysqldump` trong PATH (cài MySQL) hoặc đặt `MYSQLDUMP_PATH`; chạy bằng docker
 compose thì image đã có sẵn và file backup nằm ở `Backend/backups/`. Chi tiết API: `Docs/api/export-backup-audit.md`.
+
+## Deploy demo (VPS + HTTPS)
+
+`docker-compose.prod.yml` (dùng kèm `docker-compose.yml`) + `deploy/`: Caddy tự xin chứng chỉ HTTPS cho `DOMAIN`, phục vụ
+FE và proxy `/api`, `/ws` về gateway; chỉ mở 80/443; không chạy profile dev. Trên VPS:
+
+```bash
+./deploy/deploy.sh init demo.tenmien.vn email@tenmien.vn   # tạo .env + sinh khóa, mật khẩu
+./deploy/deploy.sh up                                      # build + chạy
+./deploy/deploy.sh seed                                    # dữ liệu demo 3 kho (gọi API thật)
+```
+
+Chi tiết: `Docs/deploy/huong-dan-deploy.md`.
 
 Build & test: `mvnw.cmd clean verify` (test context của các service DB sẽ thêm bằng Testcontainers).
 Nên luôn có `clean` khi đóng gói jar để chạy: build tăng dần đôi khi giữ lại bản common-lib cũ bên trong jar Spring Boot.
