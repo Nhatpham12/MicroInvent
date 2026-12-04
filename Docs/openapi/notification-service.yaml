@@ -1,4 +1,4 @@
-# notification-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 20/11/2026.
+# notification-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 28/11/2026.
 # Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
 openapi: 3.1.0
 info:
@@ -14,7 +14,7 @@ paths:
     post:
       tags:
       - Nội bộ – thông báo
-      summary: Tạo cảnh báo cho danh sách người nhận và đẩy realtime
+      summary: Tạo cảnh báo cho danh sách người nhận (hoặc mọi người dùng của kho) và đẩy realtime
       operationId: create
       requestBody:
         content:
@@ -180,14 +180,18 @@ components:
       properties:
         userIds:
           type: array
+          description: Người nhận. Có trường này thì phải khác rỗng (rỗng → 400); bỏ hẳn trường để gửi cho cả kho
+            theo warehouseId.
           items:
             type: integer
             format: int32
           maxItems: 500
-          minItems: 0
+          minItems: 1
         warehouseId:
           type: integer
           format: int32
+          minimum: 1
+          description: Kho của cảnh báo; không có userIds thì gửi cho mọi người dùng của kho (lọc roles). Kho sai → 400.
         type:
           type: string
           enum:
@@ -216,10 +220,16 @@ components:
         refId:
           type: integer
           format: int32
+        roles:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          maxItems: 10
+          minItems: 0
       required:
       - title
       - type
-      - userIds
     ApiError:
       type: object
       properties:

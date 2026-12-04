@@ -26,7 +26,16 @@ public final class PageRequests {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "page phải ≥ 0");
         }
         int safeSize = Math.min(Math.max(size, 1), MAX_SIZE);
-        return PageRequest.of(page, safeSize, parseSort(sort, allowed, defaultSort));
+        Pageable pageable = PageRequest.of(page, safeSize, parseSort(sort, allowed, defaultSort));
+        requireValidOffset(pageable);
+        return pageable;
+    }
+
+    /** JPA chỉ nhận offset kiểu int: page × size vượt quá → 400 thay vì 500. Dùng cho cả Pageable do Spring tạo. */
+    public static void requireValidOffset(Pageable pageable) {
+        if (pageable.getOffset() > Integer.MAX_VALUE) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "page quá lớn");
+        }
     }
 
     static Sort parseSort(String sort, Set<String> allowed, Sort defaultSort) {

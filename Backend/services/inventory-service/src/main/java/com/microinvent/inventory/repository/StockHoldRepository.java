@@ -29,6 +29,20 @@ public interface StockHoldRepository extends JpaRepository<StockHold, Long> {
             """)
     List<StockHold> lockActiveByRef(StockHold.RefType refType, Integer refId);
 
+    /** Dòng tồn / serial cần khóa của 1 lượt giữ (không nạp entity: entity đã nạp thì lockById trả lại dữ liệu cũ). */
+    @Query("SELECT h.productId AS productId, h.warehouseId AS warehouseId, h.stockItemId AS stockItemId "
+            + "FROM StockHold h WHERE h.id = :id")
+    Optional<HoldKey> findKey(Long id);
+
+    interface HoldKey {
+
+        Integer getProductId();
+
+        Integer getWarehouseId();
+
+        Long getStockItemId();
+    }
+
     /** Khóa 1 lượt giữ (nhả / gia hạn / hết hạn không chạy chồng lên nhau). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT h FROM StockHold h WHERE h.id = :id")
