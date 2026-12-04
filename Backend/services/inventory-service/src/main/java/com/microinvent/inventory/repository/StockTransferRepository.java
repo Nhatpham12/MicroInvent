@@ -2,6 +2,7 @@ package com.microinvent.inventory.repository;
 
 import com.microinvent.inventory.domain.StockTransfer;
 import jakarta.persistence.LockModeType;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Optional;
@@ -21,7 +22,8 @@ public interface StockTransferRepository extends JpaRepository<StockTransfer, In
 
     /**
      * Phiếu trong phạm vi kho được xem (kho nguồn hoặc kho đích thuộc {@code ids}, hoặc xem mọi kho).
-     * {@code overdue}: TRUE = đang chuyển và xuất trước {@code overdueBefore}; FALSE = ngược lại.
+     * {@code overdue}: TRUE = đang chuyển và quá hạn – có ngày dự kiến thì ngày đó trước {@code today}, không có thì
+     * xuất trước {@code shippedBefore} (giống {@code TransferService.isOverdue}); FALSE = ngược lại.
      */
     @Query("""
             SELECT t FROM StockTransfer t
@@ -32,15 +34,17 @@ public interface StockTransferRepository extends JpaRepository<StockTransfer, In
               AND (:status IS NULL OR t.status = :status)
               AND (:overdue IS NULL
                    OR (:overdue = TRUE AND t.status = com.microinvent.inventory.domain.StockTransfer.Status.IN_TRANSIT
-                       AND t.shippedAt < :overdueBefore)
+                       AND ((t.expectedDate IS NOT NULL AND t.expectedDate < :today)
+                            OR (t.expectedDate IS NULL AND t.shippedAt < :shippedBefore)))
                    OR (:overdue = FALSE AND NOT (t.status = com.microinvent.inventory.domain.StockTransfer.Status.IN_TRANSIT
-                       AND t.shippedAt < :overdueBefore)))
+                       AND ((t.expectedDate IS NOT NULL AND t.expectedDate < :today)
+                            OR (t.expectedDate IS NULL AND t.shippedAt < :shippedBefore)))))
               AND (:createdFrom IS NULL OR t.createdAt >= :createdFrom)
               AND (:createdTo IS NULL OR t.createdAt < :createdTo)
             """)
     Page<StockTransfer> search(boolean allWarehouses, Collection<Integer> ids, Integer fromWarehouseId,
             Integer toWarehouseId, Integer warehouseId, StockTransfer.Status status, Boolean overdue,
-            LocalDateTime overdueBefore, LocalDateTime createdFrom, LocalDateTime createdTo, Pageable pageable);
+            LocalDate today, LocalDateTime shippedBefore, LocalDateTime createdFrom, LocalDateTime createdTo, Pageable pageable);
 
     /** Tăng số thứ tự chứng từ theo (prefix, năm) và khóa dòng tới hết transaction – an toàn khi tạo đồng thời. */
     @Modifying

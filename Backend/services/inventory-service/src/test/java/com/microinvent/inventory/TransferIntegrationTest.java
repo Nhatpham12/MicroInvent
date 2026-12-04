@@ -13,7 +13,9 @@ import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
+import com.microinvent.common.web.ApiResponse;
 import com.microinvent.inventory.client.CatalogClient;
+import com.microinvent.inventory.client.SettingsClient;
 import com.microinvent.inventory.domain.StockBalance;
 import com.microinvent.inventory.domain.StockHold;
 import com.microinvent.inventory.domain.StockItem;
@@ -37,8 +39,10 @@ import com.microinvent.inventory.web.dto.TransferResolveRequest;
 import com.microinvent.inventory.web.dto.TransferShipRequest;
 import com.microinvent.inventory.web.dto.TransferView;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -99,6 +103,8 @@ class TransferIntegrationTest {
 
     @MockitoBean
     CatalogClient catalog;
+    @MockitoBean
+    SettingsClient settings;
 
     @Autowired
     TransferService transfers;
@@ -128,6 +134,8 @@ class TransferIntegrationTest {
         src = warehouse("TS" + REF.getAndIncrement()).getId();
         dst = warehouse("TD" + REF.getAndIncrement()).getId();
         when(catalog.products(any())).thenAnswer(inv -> products(inv.getArgument(0)));
+        // khác mặc định 3 của application.yml để thấy giá trị đọc từ identity được dùng
+        when(settings.all()).thenReturn(ApiResponse.ok(Map.of("TRANSFER_OVERDUE_DAYS", "5")));
         UserContextHolder.set(MANAGER);
     }
 
@@ -391,6 +399,55 @@ class TransferIntegrationTest {
         assertThat(transfers.get(t.id()).overdue()).isTrue();
         assertCode(() -> transfers.list("sideways", null, null, null, null, null, PageRequest.of(0, 5)),
                 ErrorCode.BAD_REQUEST);
+    }
+
+    /** Cùng quy tắc với cảnh báo TRANSFER_OVERDUE: ngày dự kiến nếu có, không thì TRANSFER_OVERDUE_DAYS (= 5). */
+    @Test
+    void overdueUsesExpectedDateElseSettingDays() {
+        int plain = PRODUCT.getAndIncrement();
+        receive(plain, 4, null, "10");
+        Integer withinDays = shipped(List.of(line(plain, 1, null))).id();
+        Integer pastDays = shipped(List.of(line(plain, 1, null))).id();
+        Integer expectedLater = shipped(List.of(line(plain, 1, null))).id();
+        Integer expectedPassed = shipped(List.of(line(plain, 1, null))).id();
+        jdbc.update("UPDATE stock_transfers SET shipped_at = NOW() - INTERVAL 4 DAY WHERE id = ?", withinDays);
+        jdbc.update("UPDATE stock_transfers SET shipped_at = NOW() - INTERVAL 6 DAY WHERE id = ?", pastDays);
+        jdbc.update("UPDATE stock_transfers SET shipped_at = NOW() - INTERVAL 10 DAY,"
+                + " expected_date = CURDATE() + INTERVAL 2 DAY WHERE id = ?", expectedLater);
+        jdbc.update("UPDATE stock_transfers SET expected_date = CURDATE() - INTERVAL 1 DAY WHERE id = ?",
+                expectedPassed);
+
+        assertThat(transfers.get(withinDays).overdue()).isFalse();
+        assertThat(transfers.get(pastDays).overdue()).isTrue();
+        assertThat(transfers.get(expectedLater).overdue()).isFalse();
+        assertThat(transfers.get(expectedPassed).overdue()).isTrue();
+        List<Integer> mine = List.of(withinDays, pastDays, expectedLater, expectedPassed);
+        assertThat(transfers.list(null, null, src, true, null, null, PageRequest.of(0, 50)).content())
+                .extracting(TransferView::id).filteredOn(mine::contains)
+                .containsExactlyInAnyOrder(pastDays, expectedPassed);
+        assertThat(transfers.list(null, null, src, false, null, null, PageRequest.of(0, 50)).content())
+                .extracting(TransferView::id).filteredOn(mine::contains)
+                .containsExactlyInAnyOrder(withinDays, expectedLater);
+        assertThat(transfers.list(null, null, src, null, null, null, PageRequest.of(0, 50)).content())
+                .filteredOn(v -> mine.contains(v.id()))
+                .allMatch(v -> v.overdue() == (v.id().equals(pastDays) || v.id().equals(expectedPassed)));
+    }
+
+    /** Năm ngoài 1000–9999 là lỗi của client (400), không để MySQL báo "Data truncation" (409). */
+    @Test
+    void expectedDateOutOfRangeIs400() {
+        int plain = PRODUCT.getAndIncrement();
+        receive(plain, 1, null, "10");
+        assertCode(() -> transfers.create(new TransferRequest(src, dst, LocalDate.of(99999, 1, 1), null, null,
+                List.of(line(plain, 1, null)))), ErrorCode.VALIDATION_ERROR);
+        assertCode(() -> transfers.create(new TransferRequest(src, dst, LocalDate.of(999, 1, 1), null, null,
+                List.of(line(plain, 1, null)))), ErrorCode.VALIDATION_ERROR);
+
+        Integer id = approved(request(List.of(line(plain, 1, null))));
+        assertCode(() -> transfers.ship(id, new TransferShipRequest(null, null, null, LocalDate.of(99999, 1, 1))),
+                ErrorCode.VALIDATION_ERROR);
+        assertThat(transfers.get(id).status()).isEqualTo(StockTransfer.Status.APPROVED);
+        assertThat(bal(plain, src).getQtyOnHand()).isEqualTo(1);
     }
 
     // ------------------------------------------------------------------ đồng thời

@@ -673,7 +673,7 @@ paths:
         - $ref: '#/components/parameters/WarehouseHeader'
         - { name: status, in: query, schema: { $ref: '#/components/schemas/TransferStatus' } }
         - { name: warehouseId, in: query, schema: { type: integer }, description: Kho nguồn hoặc kho đích }
-        - { name: overdue, in: query, schema: { type: boolean }, description: 'true: IN_TRANSIT đã xuất quá TRANSFER_OVERDUE_DAYS (mặc định 3) ngày; false: ngược lại' }
+        - { name: overdue, in: query, schema: { type: boolean }, description: 'true: IN_TRANSIT và đã qua expectedDate; không có expectedDate thì đã xuất quá TRANSFER_OVERDUE_DAYS ngày (system_settings, mặc định 3); false: ngược lại' }
         - { name: from, in: query, schema: { type: string, format: date }, description: Ngày tạo từ }
         - { name: to, in: query, schema: { type: string, format: date }, description: Ngày tạo đến (gồm cả ngày này) }
       responses:
@@ -1439,7 +1439,7 @@ components:
         toWarehouseId: { type: integer }
         toWarehouseName: { type: string }
         status: { $ref: '#/components/schemas/TransferStatus' }
-        overdue: { type: boolean, description: IN_TRANSIT đã xuất quá TRANSFER_OVERDUE_DAYS ngày }
+        overdue: { type: boolean, description: 'IN_TRANSIT và đã qua expectedDate; không có expectedDate thì đã xuất quá TRANSFER_OVERDUE_DAYS ngày' }
         createdBy: { type: integer }
         approvedBy: { type: integer, nullable: true, description: null khi bỏ qua duyệt theo ngưỡng }
         shippedBy: { type: integer, nullable: true }
