@@ -6,8 +6,10 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -107,6 +109,11 @@ public class ReportSourceDao {
             m.put(rs.getInt(1), rs.getString(2));
         });
         return m;
+    }
+
+    /** Kho đang hoạt động – kho SUSPENDED / CLOSED không nhập hàng nên không nhắc tồn dưới ngưỡng. */
+    public Set<Integer> activeWarehouseIds() {
+        return new HashSet<>(jdbc.queryForList("SELECT id FROM warehouses WHERE status = 'ACTIVE'", Integer.class));
     }
 
     // ------------------------------------------------------------------ read model (T36)

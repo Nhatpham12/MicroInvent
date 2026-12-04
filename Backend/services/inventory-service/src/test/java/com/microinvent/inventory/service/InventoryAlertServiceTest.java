@@ -14,6 +14,7 @@ import java.time.ZoneId;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class InventoryAlertServiceTest {
@@ -33,6 +34,7 @@ class InventoryAlertServiceTest {
         when(low.getMinStock()).thenReturn(10);
         when(balances.findBelowMin(true, List.of(-1))).thenReturn(List.of(low));
         when(dao.warehouseCodes()).thenReturn(Map.of(1, "HN01", 2, "HCM01"));
+        when(dao.activeWarehouseIds()).thenReturn(Set.of(1, 2));
         when(dao.expiringHolds(NOW, 24)).thenReturn(List.of(new ReportSourceDao.HoldRow(30L, 5, 1, "HN01", 3, "Anh B",
                 LocalDateTime.of(2026, 12, 1, 17, 30))));
         ReportSourceDao.TransferRow t = new ReportSourceDao.TransferRow(4, "PCK-2026-0004", "IN_TRANSIT", 1, "HN01",
@@ -52,5 +54,16 @@ class InventoryAlertServiceTest {
         assertThat(out.get(0).message()).contains("Cần nhập thêm 8");
         assertThat(out.get(1).message()).contains("cho Anh B").contains("17:30 01/12/2026");
         assertThat(out.get(2).message()).contains("dự kiến đến 2026-11-25");
+    }
+
+    @Test
+    void lowStockOfInactiveWarehouseIsSkipped() {
+        StockBalanceRepository.BelowMinRow closed = mock(StockBalanceRepository.BelowMinRow.class);
+        when(closed.getWarehouseId()).thenReturn(3);
+        when(balances.findBelowMin(true, List.of(-1))).thenReturn(List.of(closed));
+        when(dao.warehouseCodes()).thenReturn(Map.of(3, "DN01"));
+        when(dao.activeWarehouseIds()).thenReturn(Set.of(1, 2));
+
+        assertThat(service.collect(24, 3, 24)).isEmpty();
     }
 }

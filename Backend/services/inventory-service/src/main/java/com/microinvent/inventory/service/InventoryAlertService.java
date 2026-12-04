@@ -9,6 +9,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,7 +46,11 @@ public class InventoryAlertService {
         Map<Integer, String> wh = dao.warehouseCodes();
         List<AlertCandidate> out = new ArrayList<>();
         // findBelowMin dùng "IN (:ids)": danh sách rỗng lỗi cú pháp nên truyền một id giả khi lấy mọi kho
+        Set<Integer> active = dao.activeWarehouseIds();
         for (StockBalanceRepository.BelowMinRow r : balances.findBelowMin(true, List.of(-1))) {
+            if (!active.contains(r.getWarehouseId())) {
+                continue; // kho tạm ngưng / đã đóng
+            }
             out.add(new AlertCandidate("LOW_STOCK", r.getWarehouseId(), "PRODUCT", r.getProductId(),
                     r.getProductId(), "Tồn dưới ngưỡng: " + P + " tại kho " + wh.get(r.getWarehouseId()),
                     "Khả dụng " + r.getAvailable() + ", ngưỡng tối thiểu " + r.getMinStock() + ". Cần nhập thêm "
