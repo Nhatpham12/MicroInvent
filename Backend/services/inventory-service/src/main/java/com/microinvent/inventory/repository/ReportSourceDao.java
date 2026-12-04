@@ -3,7 +3,6 @@ package com.microinvent.inventory.repository;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -48,8 +47,7 @@ public class ReportSourceDao {
                    AND h.expires_at > ? AND h.expires_at <= ?
                  ORDER BY h.expires_at, h.id
                 """, (rs, i) -> new HoldRow(rs.getLong(1), rs.getInt(2), rs.getInt(3), rs.getString(4), rs.getInt(5),
-                rs.getString(6), rs.getObject(7, LocalDateTime.class)), Timestamp.valueOf(now),
-                Timestamp.valueOf(now.plusHours(withinHours)));
+                rs.getString(6), rs.getObject(7, LocalDateTime.class)), now, now.plusHours(withinHours));
     }
 
     public record TransferRow(Integer id, String code, String status, Integer fromWarehouseId, String fromCode,
@@ -197,11 +195,11 @@ public class ReportSourceDao {
         }
         if (from != null) {
             sql.append(" AND t.created_at >= :from");
-            p.addValue("from", Timestamp.valueOf(from.atStartOfDay()));
+            p.addValue("from", from.atStartOfDay());
         }
         if (to != null) {
             sql.append(" AND t.created_at < :to");
-            p.addValue("to", Timestamp.valueOf(to.plusDays(1).atStartOfDay()));
+            p.addValue("to", to.plusDays(1).atStartOfDay());
         }
         if (fromWarehouseId != null) {
             sql.append(" AND t.from_warehouse_id = :fromWh");
