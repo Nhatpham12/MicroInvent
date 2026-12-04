@@ -25,6 +25,12 @@ public interface CatalogClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Product(Integer id, String code, String name, Integer groupId) {
+    record Product(Integer id, String code, String name, String unit, Integer groupId, String groupCode,
+            String groupName) {
+
+        public Product(Integer id, String code, String name, Integer groupId) {
+            this(id, code, name, null, groupId, null, null);
+        }
     }
+
 }

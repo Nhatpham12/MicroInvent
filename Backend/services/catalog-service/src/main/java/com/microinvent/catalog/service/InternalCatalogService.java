@@ -7,6 +7,7 @@ import com.microinvent.catalog.repository.CustomerRepository;
 import com.microinvent.catalog.repository.ProductRepository;
 import com.microinvent.catalog.repository.SupplierRepository;
 import com.microinvent.catalog.web.internal.InternalBatchDtos.CustomerSnapshot;
+import com.microinvent.catalog.web.internal.InternalBatchDtos.MinStock;
 import com.microinvent.catalog.web.internal.InternalBatchDtos.PartnerBatchResponse;
 import com.microinvent.catalog.web.internal.InternalBatchDtos.ProductBatchResponse;
 import com.microinvent.catalog.web.internal.InternalBatchDtos.ProductSnapshot;
@@ -44,6 +45,11 @@ public class InternalCatalogService {
                 : products.findByIdIn(wanted).stream().sorted(Comparator.comparing(Product::getId))
                         .map(InternalCatalogService::snapshot).toList();
         return new ProductBatchResponse(found, notFound(wanted, found, ProductSnapshot::id));
+    }
+
+    public List<MinStock> generalMinStock() {
+        return products.findGeneralMinStock().stream().map(r -> new MinStock(r.getProductId(), r.getMinStock()))
+                .toList();
     }
 
     public PartnerBatchResponse partners(Collection<Integer> supplierIds, Collection<Integer> customerIds) {

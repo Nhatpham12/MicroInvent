@@ -44,3 +44,6 @@ microinvent:
   internal:
     # Bắt buộc đặt INTERNAL_API_KEY; thiếu thì service không khởi động.
     api-key: ${INTERNAL_API_KEY}
+  clients:
+    # Để trống = tìm qua Eureka (lb://catalog-service); đặt URL khi chạy không có Eureka.
+    catalog-url: ${CATALOG_URL:}

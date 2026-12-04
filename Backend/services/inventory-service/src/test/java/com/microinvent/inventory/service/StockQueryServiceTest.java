@@ -52,7 +52,8 @@ class StockQueryServiceTest {
         balances = mock(StockBalanceRepository.class);
         items = mock(StockItemRepository.class);
         movements = mock(StockMovementRepository.class);
-        service = new StockQueryService(warehouses, balances, items, movements);
+        service = new StockQueryService(warehouses, balances, items, movements,
+                new MinStockService(balances, () -> null));
         Warehouse w = new Warehouse();
         w.setId(1);
         w.setName("Kho HN01");

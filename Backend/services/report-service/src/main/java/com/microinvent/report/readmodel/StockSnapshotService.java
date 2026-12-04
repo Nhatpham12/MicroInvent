@@ -35,6 +35,32 @@ public class StockSnapshotService {
 
     /** @return số dòng ảnh chụp của ngày */
     public int snapshot(LocalDate day) {
+        List<InventoryFeedClient.Balance> all = currentBalances();
+        Date date = Date.valueOf(day);
+        tx.executeWithoutResult(s -> {
+            jdbc.update("DELETE FROM stock_snapshots WHERE snapshot_date = ?", date);
+            jdbc.batchUpdate("""
+                    INSERT INTO stock_snapshots (snapshot_date, warehouse_id, product_id, qty_on_hand, qty_hold,
+                           qty_damaged, qty_available, qty_in_transit, qty_rented_loaned, stock_value)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, all, 500, (ps, b) -> {
+                ps.setDate(1, date);
+                ps.setInt(2, b.warehouseId());
+                ps.setInt(3, b.productId());
+                ps.setInt(4, b.qtyOnHand());
+                ps.setInt(5, b.qtyHold());
+                ps.setInt(6, b.qtyDamaged());
+                ps.setInt(7, available(b));
+                ps.setInt(8, b.qtyInTransitIn());
+                ps.setInt(9, b.qtyRentedLoaned());
+                ps.setBigDecimal(10, value(b));
+            });
+        });
+        return all.size();
+    }
+
+    /** Toàn bộ tồn hiện tại (mọi kho) đọc theo trang từ inventory-service – cũng dùng cho báo cáo tồn "hôm nay". */
+    public List<InventoryFeedClient.Balance> currentBalances() {
         List<InventoryFeedClient.Balance> all = new ArrayList<>();
         long afterId = 0;
         while (true) {
@@ -46,28 +72,14 @@ public class StockSnapshotService {
             }
             afterId = rows.get(rows.size() - 1).id();
         }
-        Date date = Date.valueOf(day);
-        tx.executeWithoutResult(s -> {
-            jdbc.update("DELETE FROM stock_snapshots WHERE snapshot_date = ?", date);
-            jdbc.batchUpdate("""
-                    INSERT INTO stock_snapshots (snapshot_date, warehouse_id, product_id, qty_on_hand, qty_available,
-                           qty_in_transit, qty_rented_loaned, stock_value)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """, all, 500, (ps, b) -> {
-                ps.setDate(1, date);
-                ps.setInt(2, b.warehouseId());
-                ps.setInt(3, b.productId());
-                ps.setInt(4, b.qtyOnHand());
-                ps.setInt(5, Math.max(0, b.qtyOnHand() - b.qtyHold() - b.qtyDamaged()));
-                ps.setInt(6, b.qtyInTransitIn());
-                ps.setInt(7, b.qtyRentedLoaned());
-                ps.setBigDecimal(8, value(b));
-            });
-        });
-        return all.size();
+        return all;
     }
 
-    static BigDecimal value(InventoryFeedClient.Balance b) {
+    public static int available(InventoryFeedClient.Balance b) {
+        return Math.max(0, b.qtyOnHand() - b.qtyHold() - b.qtyDamaged());
+    }
+
+    public static BigDecimal value(InventoryFeedClient.Balance b) {
         BigDecimal cost = b.avgCost() == null ? BigDecimal.ZERO : b.avgCost();
         return cost.multiply(BigDecimal.valueOf(b.qtyOnHand())).setScale(2, RoundingMode.HALF_UP);
     }

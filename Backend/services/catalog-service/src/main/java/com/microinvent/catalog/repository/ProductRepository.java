@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 
 public interface ProductRepository extends JpaRepository<Product, Integer>, JpaSpecificationExecutor<Product> {
 
@@ -31,6 +32,17 @@ public interface ProductRepository extends JpaRepository<Product, Integer>, JpaS
     /** Nhập Excel: tìm sản phẩm (kể cả đã xóa mềm, vì mã là UNIQUE ở DB) theo danh sách mã. */
     @EntityGraph(attributePaths = {"group"})
     List<Product> findByCodeIn(Collection<String> codes);
+
+    /** Ngưỡng tồn chung (products.min_stock) của sản phẩm đang kinh doanh – inventory-service dùng khi kho không đặt riêng. */
+    @Query("SELECT p.id AS productId, p.minStock AS minStock FROM Product p "
+            + "WHERE p.deleted = false AND p.minStock IS NOT NULL AND p.minStock > 0 ORDER BY p.id")
+    List<MinStockRow> findGeneralMinStock();
+
+    interface MinStockRow {
+        Integer getProductId();
+
+        Integer getMinStock();
+    }
 
     /** API nội bộ: lấy cả sản phẩm đã xóa mềm (chứng từ cũ vẫn cần snapshot). */
     @EntityGraph(attributePaths = {"group"})

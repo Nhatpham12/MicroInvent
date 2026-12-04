@@ -45,4 +45,8 @@ public final class InternalBatchDtos {
 
     public record ProductBatchResponse(List<ProductSnapshot> products, List<Integer> notFound) {
     }
+
+    /** Ngưỡng tồn tối thiểu chung của sản phẩm (áp dụng ở kho không đặt ngưỡng riêng). */
+    public record MinStock(Integer productId, Integer minStock) {
+    }
 }

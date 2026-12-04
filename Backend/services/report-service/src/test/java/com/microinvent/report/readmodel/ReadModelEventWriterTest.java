@@ -143,4 +143,81 @@ class ReadModelEventWriterTest {
         writer.lookupProducts(exported("SALE"));
         verify(products).find(List.of(5, 5));
     }
+
+    @Test
+    void rentalReturnWritesRentPerLineAndPenalty() {
+        Map<String, Object> p = new HashMap<>();
+        p.put("returnId", 21);
+        p.put("contractId", 8);
+        p.put("rentalType", "RENT");
+        p.put("warehouseId", 1);
+        p.put("returnWarehouseId", 2);
+        p.put("returnDate", "2026-12-05");
+        p.put("customerId", 7);
+        p.put("salesUserId", 4);
+        p.put("penaltyAmount", "60000");
+        p.put("lines", List.of(Map.of("productId", 5, "qty", 2, "rentAmount", "200000"),
+                Map.of("productId", 6, "qty", 1, "rentAmount", 0)));
+
+        assertThat(writer.write(new DomainEvent("r1", "rental.returned", "tigernet", "21", Instant.now(), p),
+                Map.of())).isTrue();
+
+        Date day = Date.valueOf(LocalDate.of(2026, 12, 5));
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(1), eq(5), eq(null), eq(7), eq(4),
+                eq("RENT"), eq(21), eq(1), eq(2), eq(new BigDecimal("200000.00")), eq(BigDecimal.ZERO));
+        // phạt quá hạn: dòng thứ (số dòng + 1), SL 0, gắn sản phẩm dòng đầu; dòng 0 đồng không ghi
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(1), eq(5), eq(null), eq(7), eq(4),
+                eq("RENT"), eq(21), eq(3), eq(0), eq(new BigDecimal("60000.00")), eq(BigDecimal.ZERO));
+        verify(jdbc, never()).update(contains("INSERT INTO fact_sales"), any(), any(), eq(6), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void loanReturnHasNoRevenue() {
+        Map<String, Object> p = new HashMap<>();
+        p.put("returnId", 22);
+        p.put("rentalType", "LOAN");
+        p.put("warehouseId", 1);
+        p.put("returnDate", "2026-12-05");
+        p.put("lines", List.of(Map.of("productId", 5, "qty", 2, "rentAmount", "200000")));
+
+        writer.write(new DomainEvent("r2", "rental.returned", "tigernet", "22", Instant.now(), p), Map.of());
+
+        verify(jdbc, never()).update(contains("INSERT INTO fact_sales"), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void salesReturnWritesNegativeRefundAndFee() {
+        Map<String, Object> p = new HashMap<>();
+        p.put("returnId", 31);
+        p.put("exportSlipId", 12);
+        p.put("warehouseId", 3);
+        p.put("returnWarehouseId", 2);
+        p.put("returnDate", "2026-12-06T09:00:00");
+        p.put("customerId", 7);
+        p.put("salesUserId", 4);
+        p.put("feeAmount", "30000");
+        p.put("lines", List.of(Map.of("productId", 5, "qty", 1, "unitPrice", "150000", "unitCost", "100000")));
+        Map<Integer, CatalogClient.Product> info = Map.of(5, new CatalogClient.Product(5, "SP05", "Chuột", 9));
+
+        writer.write(new DomainEvent("s1", "return.completed", "tigernet", "31", Instant.now(), p), info);
+
+        Date day = Date.valueOf(LocalDate.of(2026, 12, 6));
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(3), eq(5), eq(9), eq(7), eq(4),
+                eq("REFUND"), eq(31), eq(1), eq(-1), eq(new BigDecimal("-150000.00")),
+                eq(new BigDecimal("-100000.00")));
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(3), eq(5), eq(9), eq(7), eq(4),
+                eq("RETURN_FEE"), eq(31), eq(1), eq(0), eq(new BigDecimal("30000.00")), eq(BigDecimal.ZERO));
+    }
+
+    @Test
+    void salesReturnWithoutDateGoesToDlq() {
+        Map<String, Object> p = new HashMap<>();
+        p.put("returnId", 32);
+        p.put("returnWarehouseId", 2);
+        assertThatThrownBy(() -> writer.write(new DomainEvent("s2", "return.completed", "tigernet", "32",
+                Instant.now(), p), Map.of())).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("returnDate");
+    }
 }
