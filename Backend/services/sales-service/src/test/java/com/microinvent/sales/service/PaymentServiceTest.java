@@ -79,7 +79,7 @@ class PaymentServiceTest {
     private static SalesDocumentDao.SlipRow slip(String type, String status, String paid, String depositUsed) {
         return new SalesDocumentDao.SlipRow(10, "PXK-2026-0010", type, 1, 3, NullNode.getInstance(), status,
                 LocalDateTime.of(2026, 11, 1, 9, 0), new BigDecimal("1000000"), new BigDecimal("200000"),
-                new BigDecimal(paid), "UNPAID", null, new BigDecimal(depositUsed));
+                new BigDecimal(paid), "UNPAID", null, new BigDecimal(depositUsed), LocalDateTime.of(2026, 10, 25, 8, 0));
     }
 
     private static PaymentRequest req(Payment.RefType type, Payment.Direction dir, String amount,
@@ -220,10 +220,14 @@ class PaymentServiceTest {
     }
 
     @Test
-    void paidAtMustBeAfterYear2000AndNotBeforeExportDate() {
+    void paidAtMustBeAfterYear2000AndNotBeforeSlipCreation() {
         when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "0", "0")));
+        // trả trước ngày xuất (01/11) nhưng sau ngày lập phiếu (25/10) → ghi được
+        service.create(new PaymentRequest(Payment.RefType.EXPORT_SLIP, 10, Payment.Direction.IN, BigDecimal.TEN,
+                Payment.Method.CASH, null, LocalDateTime.of(2026, 10, 27, 9, 0), null));
+        org.mockito.Mockito.clearInvocations(payments);
         for (LocalDateTime bad : List.of(LocalDateTime.of(0, 1, 1, 0, 0), LocalDateTime.of(-5000, 1, 1, 0, 0),
-                LocalDateTime.of(2026, 10, 31, 23, 0))) {
+                LocalDateTime.of(2026, 10, 24, 23, 0))) {
             PaymentRequest r = new PaymentRequest(Payment.RefType.EXPORT_SLIP, 10, Payment.Direction.IN,
                     BigDecimal.TEN, Payment.Method.CASH, null, bad, null);
             assertThatThrownBy(() -> service.create(r))
@@ -264,6 +268,39 @@ class PaymentServiceTest {
 
         assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "200000",
                 Payment.Method.CASH), "k-1")).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+        // cùng key, khác bankRef → 409
+        assertThatThrownBy(() -> service.create(new PaymentRequest(Payment.RefType.EXPORT_SLIP, 10,
+                Payment.Direction.IN, new BigDecimal("100000"), Payment.Method.CASH, "FT9", null, null), "k-1"))
+                .satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void concurrentSameKeyReturnsTheWinnersPayment() {
+        Payment winner = new Payment();
+        winner.setId(88L);
+        winner.setRefType(Payment.RefType.EXPORT_SLIP);
+        winner.setRefId(10);
+        winner.setDirection(Payment.Direction.IN);
+        winner.setMethod(Payment.Method.CASH);
+        winner.setAmount(new BigDecimal("1"));
+        when(payments.findByIdempotencyKey("k-3")).thenReturn(Optional.empty(), Optional.of(winner));
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "0", "0")));
+        when(documents.findSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "1", "0")));
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException("uq_payment_idempotency"))
+                .when(payments).saveAndFlush(any(Payment.class));
+
+        PaymentResult r = service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "1",
+                Payment.Method.CASH), "k-3");
+
+        assertThat(r.payment().id()).isEqualTo(88L);
+    }
+
+    @Test
+    void salesCannotReplaySupplierPaymentByKey() {
+        login("SALES", true, Set.of());
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.RECEIPT, Payment.Direction.OUT, "1",
+                Payment.Method.CASH), "kr")).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.FORBIDDEN));
+        verify(payments, never()).findByIdempotencyKey(any());
     }
 
     @Test
@@ -284,7 +321,8 @@ class PaymentServiceTest {
 
     private static ProcurementClient.ReceiptInfo receipt(String status, String sourceType) {
         return new ProcurementClient.ReceiptInfo(10, "PNK-2026-0010", 1, sourceType, 4, "NCC01", "Công ty A",
-                status, LocalDateTime.of(2026, 11, 2, 8, 0), new BigDecimal("500000"), BigDecimal.ZERO, "UNPAID");
+                status, LocalDateTime.of(2026, 11, 2, 8, 0), new BigDecimal("500000"), BigDecimal.ZERO, "UNPAID",
+                LocalDateTime.of(2026, 10, 28, 8, 0));
     }
 
     private static Payment paid(Payment.Direction dir, String amount) {

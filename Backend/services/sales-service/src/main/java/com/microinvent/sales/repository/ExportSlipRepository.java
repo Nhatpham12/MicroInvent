@@ -20,6 +20,17 @@ public interface ExportSlipRepository extends JpaRepository<ExportSlip, Integer>
     @Query("SELECT s FROM ExportSlip s WHERE s.id = :id")
     Optional<ExportSlip> lock(Integer id);
 
+    /**
+     * Phiếu đã mất hàng giữ ở inventory (sửa / tách bị rollback sau khi đã nhả mà không giữ lại được): về chờ xác
+     * nhận, chưa giữ – không xác nhận / xuất được tới khi sửa lại phiếu để giữ hàng.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE export_slips SET stock_reserved = FALSE, status = 'PENDING', confirmed_by = NULL
+            WHERE id = :id AND status IN ('PENDING', 'CONFIRMED')
+            """, nativeQuery = true)
+    int markUnreserved(Integer id);
+
     /** Các phiếu được tách ra từ 1 phiếu gốc. */
     List<ExportSlip> findBySplitFromIdOrderById(Integer splitFromId);
 

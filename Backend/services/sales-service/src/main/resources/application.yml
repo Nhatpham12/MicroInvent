@@ -11,6 +11,27 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  task:
+    scheduling:
+      pool:
+        # OutboxRelay (2s) và ReceiptPaymentSyncJob chạy song song: procurement chậm không làm trễ outbox
+        size: 4
+  cloud:
+    openfeign:
+      client:
+        config:
+          # Mặc định đọc 60s: inventory / catalog chậm thì request (và khóa phiếu, khóa số phiếu) treo theo.
+          # Giữ hàng hết thời gian chờ → ExportSlipService đợi inventory xong (≤ 10s) rồi nhả.
+          inventoryClient:
+            connect-timeout: 2000
+            read-timeout: 10000
+          catalogClient:
+            connect-timeout: 2000
+            read-timeout: 5000
+          # procurement kẹt: trả NCC / job đồng bộ không chờ quá 5 giây (đồng bộ lỗi thì job gửi lại)
+          procurementClient:
+            connect-timeout: 2000
+            read-timeout: 5000
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}

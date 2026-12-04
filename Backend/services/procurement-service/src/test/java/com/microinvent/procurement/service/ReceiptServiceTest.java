@@ -318,6 +318,21 @@ class ReceiptServiceTest {
         return new ReceiptRequest(1, null, 3, null, null, "HĐ-01", null, null, vat, null, List.of(lines));
     }
 
+    @Test
+    void stockKeyIsStablePerReceiptButDiffersWhenIdIsReused() {
+        GoodsReceipt a = new GoodsReceipt();
+        a.setId(7);
+        a.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 3, 9, 0, 0));
+        GoodsReceipt sameIdAfterDbReset = new GoodsReceipt();
+        sameIdAfterDbReset.setId(7);
+        sameIdAfterDbReset.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 3, 10, 30, 0));
+
+        assertThat(ReceiptService.stockKey(a, "confirm")).isEqualTo(ReceiptService.stockKey(a, "confirm"))
+                .startsWith("RECEIPT:7:").endsWith(":confirm")
+                .isNotEqualTo(ReceiptService.stockKey(sameIdAfterDbReset, "confirm"))
+                .isNotEqualTo(ReceiptService.stockKey(a, "cancel"));
+    }
+
     private static ReceiptRequest.Line line(int productId, int qty, String price, List<String> serials) {
         return new ReceiptRequest.Line(productId, qty, new BigDecimal(price), serials, null);
     }
