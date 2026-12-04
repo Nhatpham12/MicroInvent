@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -92,6 +93,9 @@ public class PaymentService {
         if (key != null && key.length() > 100) {
             throw invalid("Idempotency-Key", "Tối đa 100 ký tự");
         }
+        if (req.refType() == Payment.RefType.RECEIPT) {
+            requireReceiptRole(); // trước replay: SALES không xem được thanh toán NCC qua Idempotency-Key
+        }
         if (key != null) {
             Optional<Payment> done = payments.findByIdempotencyKey(key);
             if (done.isPresent()) {
@@ -109,12 +113,27 @@ public class PaymentService {
         if (req.method() == Payment.Method.BANK_TRANSFER && !StringUtils.hasText(req.bankRef())) {
             throw invalid("bankRef", "Chuyển khoản cần mã giao dịch ngân hàng");
         }
-        return switch (req.refType()) {
-            case EXPORT_SLIP -> tx.execute(st -> payExportSlip(req, paidAt, key));
-            case RECEIPT -> payReceipt(req, paidAt, key);
-            case RENTAL, SALES_RETURN -> throw new BusinessException(ErrorCode.BAD_REQUEST,
-                    "Chưa hỗ trợ thanh toán cho " + req.refType() + " (làm cùng phần thuê/mượn, đổi trả)");
-        };
+        try {
+            return switch (req.refType()) {
+                case EXPORT_SLIP -> tx.execute(st -> payExportSlip(req, paidAt, key));
+                case RECEIPT -> payReceipt(req, paidAt, key);
+                case RENTAL, SALES_RETURN -> throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Chưa hỗ trợ thanh toán cho " + req.refType() + " (làm cùng phần thuê/mượn, đổi trả)");
+            };
+        } catch (DataIntegrityViolationException ex) {
+            // Cùng key gửi song song: request kia đã ghi xong (InnoDB chờ nó commit rồi mới báo trùng) → trả kết quả cũ
+            Optional<Payment> done = key == null ? Optional.empty() : payments.findByIdempotencyKey(key);
+            if (done.isPresent()) {
+                return replay(done.get(), req);
+            }
+            throw ex;
+        }
+    }
+
+    private static void requireReceiptRole() {
+        if (RECEIPT_ROLES.stream().noneMatch(UserContextHolder.get()::hasRole)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ kế toán / quản lý được chi tiền trả NCC");
+        }
     }
 
     // ------------------------------------------------------------------ phiếu bán
@@ -133,9 +152,10 @@ public class PaymentService {
                     ? "Phiếu xuất đã hủy: chỉ ghi được hoàn tiền cho khách"
                     : "Phiếu xuất chưa xác nhận, chưa thu tiền được");
         }
-        if (slip.exportDate() != null && paidAt.toLocalDate().isBefore(slip.exportDate().toLocalDate())) {
-            throw invalid("paidAt", "Ngày thanh toán không được trước ngày xuất ("
-                    + slip.exportDate().toLocalDate() + ")");
+        // So với ngày tạo phiếu (không phải ngày xuất): khách trả trước rồi kế toán ghi sau khi xuất vẫn được.
+        if (slip.createdAt() != null && paidAt.toLocalDate().isBefore(slip.createdAt().toLocalDate())) {
+            throw invalid("paidAt", "Ngày thanh toán không được trước ngày lập phiếu ("
+                    + slip.createdAt().toLocalDate() + ")");
         }
         checkBankRef(req);
         BigDecimal amount = req.amount();
@@ -179,10 +199,7 @@ public class PaymentService {
     // ------------------------------------------------------------------ phiếu nhập (trả NCC)
 
     private PaymentResult payReceipt(PaymentRequest req, LocalDateTime paidAt, String key) {
-        UserContext user = UserContextHolder.get();
-        if (RECEIPT_ROLES.stream().noneMatch(user::hasRole)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ kế toán / quản lý được chi tiền trả NCC");
-        }
+        requireReceiptRole();
         if (req.method() == Payment.Method.DEPOSIT_DEDUCT) {
             throw invalid("method", "Phiếu nhập không có tiền cọc");
         }
@@ -198,9 +215,10 @@ public class PaymentService {
                     ? "Phiếu nhập đã hủy: chỉ ghi được NCC hoàn tiền"
                     : "Chỉ thanh toán cho phiếu nhập đã xác nhận");
         }
-        if (receipt.receiptDate() != null && paidAt.toLocalDate().isBefore(receipt.receiptDate().toLocalDate())) {
-            throw invalid("paidAt", "Ngày thanh toán không được trước ngày nhập ("
-                    + receipt.receiptDate().toLocalDate() + ")");
+        // So với ngày tạo phiếu nhập: đặt cọc / trả NCC trước ngày nhập hàng vẫn ghi được.
+        if (receipt.createdAt() != null && paidAt.toLocalDate().isBefore(receipt.createdAt().toLocalDate())) {
+            throw invalid("paidAt", "Ngày thanh toán không được trước ngày lập phiếu nhập ("
+                    + receipt.createdAt().toLocalDate() + ")");
         }
         receiptLocks.ensureRow(receipt.id());
         PaymentResult result = tx.execute(st -> {
@@ -246,9 +264,10 @@ public class PaymentService {
 
     /** Request gửi lại cùng Idempotency-Key: trả thanh toán đã ghi (không ghi lần 2) với tình trạng hiện tại. */
     private PaymentResult replay(Payment p, PaymentRequest req) {
+        String bankRef = StringUtils.hasText(req.bankRef()) ? req.bankRef().trim() : null;
         boolean same = p.getRefType() == req.refType() && Objects.equals(p.getRefId(), req.refId())
                 && p.getDirection() == req.direction() && p.getMethod() == req.method()
-                && p.getAmount().compareTo(req.amount()) == 0;
+                && p.getAmount().compareTo(req.amount()) == 0 && Objects.equals(p.getBankRef(), bankRef);
         if (!same) {
             throw new BusinessException(ErrorCode.CONFLICT, "Idempotency-Key đã dùng cho một thanh toán khác");
         }

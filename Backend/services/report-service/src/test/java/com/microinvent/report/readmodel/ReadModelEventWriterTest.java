@@ -56,10 +56,10 @@ class ReadModelEventWriterTest {
 
         assertThat(writer.write(exported("SALE"), info)).isTrue();
 
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
                 eq(3), eq(5), eq(9), eq(7), eq(4), eq(12), eq(1), eq(2), eq(new BigDecimal("300001.00")),
                 eq(new BigDecimal("200000.00")));
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(Date.valueOf(LocalDate.of(2026, 11, 30))),
                 eq(3), eq(5), eq(9), eq(7), eq(4), eq(12), eq(2), eq(1), eq(new BigDecimal("140000.00")),
                 eq(new BigDecimal("0.00")));
     }
@@ -99,6 +99,15 @@ class ReadModelEventWriterTest {
     }
 
     @Test
+    void backfillFillsMissingGroupsFromCatalog() {
+        when(jdbc.queryForList(contains("product_group_id IS NULL"), eq(Integer.class))).thenReturn(List.of(5, 6));
+        when(products.find(List.of(5, 6))).thenReturn(Map.of(5, new CatalogClient.Product(5, "SP05", "Chuột", 9)));
+        when(jdbc.update(contains("UPDATE fact_sales SET product_group_id"), eq(9), eq(5))).thenReturn(3);
+
+        assertThat(writer.backfillProductGroups()).isEqualTo(3);
+    }
+
+    @Test
     void productLookupOnlyForExportEvents() {
         writer.lookupProducts(new DomainEvent("e3", "receipt.confirmed", "t", "1", Instant.now(), Map.of()));
         verify(products, never()).find(any());
@@ -125,12 +134,12 @@ class ReadModelEventWriterTest {
                 Map.of())).isTrue();
 
         Date day = Date.valueOf(LocalDate.of(2026, 12, 5));
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(day), eq(1), eq(5), eq(null), eq(7), eq(4),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(1), eq(5), eq(null), eq(7), eq(4),
                 eq("RENT"), eq(21), eq(1), eq(2), eq(new BigDecimal("200000.00")), eq(BigDecimal.ZERO));
         // phạt quá hạn: dòng thứ (số dòng + 1), SL 0, gắn sản phẩm dòng đầu; dòng 0 đồng không ghi
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(day), eq(1), eq(5), eq(null), eq(7), eq(4),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(1), eq(5), eq(null), eq(7), eq(4),
                 eq("RENT"), eq(21), eq(3), eq(0), eq(new BigDecimal("60000.00")), eq(BigDecimal.ZERO));
-        verify(jdbc, never()).update(contains("INSERT IGNORE INTO fact_sales"), any(), any(), eq(6), any(), any(),
+        verify(jdbc, never()).update(contains("INSERT INTO fact_sales"), any(), any(), eq(6), any(), any(),
                 any(), any(), any(), any(), any(), any(), any());
     }
 
@@ -145,7 +154,7 @@ class ReadModelEventWriterTest {
 
         writer.write(new DomainEvent("r2", "rental.returned", "tigernet", "22", Instant.now(), p), Map.of());
 
-        verify(jdbc, never()).update(contains("INSERT IGNORE INTO fact_sales"), any(), any(), any(), any(), any(),
+        verify(jdbc, never()).update(contains("INSERT INTO fact_sales"), any(), any(), any(), any(), any(),
                 any(), any(), any(), any(), any(), any(), any());
     }
 
@@ -166,10 +175,10 @@ class ReadModelEventWriterTest {
         writer.write(new DomainEvent("s1", "return.completed", "tigernet", "31", Instant.now(), p), info);
 
         Date day = Date.valueOf(LocalDate.of(2026, 12, 6));
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(day), eq(3), eq(5), eq(9), eq(7), eq(4),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(3), eq(5), eq(9), eq(7), eq(4),
                 eq("REFUND"), eq(31), eq(1), eq(-1), eq(new BigDecimal("-150000.00")),
                 eq(new BigDecimal("-100000.00")));
-        verify(jdbc).update(contains("INSERT IGNORE INTO fact_sales"), eq(day), eq(3), eq(5), eq(9), eq(7), eq(4),
+        verify(jdbc).update(contains("INSERT INTO fact_sales"), eq(day), eq(3), eq(5), eq(9), eq(7), eq(4),
                 eq("RETURN_FEE"), eq(31), eq(1), eq(0), eq(new BigDecimal("30000.00")), eq(BigDecimal.ZERO));
     }
 

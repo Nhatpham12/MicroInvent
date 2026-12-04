@@ -24,7 +24,9 @@ public class AlertJob {
     @Scheduled(fixedDelayString = "${microinvent.alerts.interval:15m}",
             initialDelayString = "${microinvent.alerts.initial-delay:1m}")
     public void run() {
-        runner.forEachTenant("alert-scan", Duration.ofMinutes(10), Duration.ofSeconds(30), tenant -> {
+        // giữ khóa tối đa 30 phút > thời gian gửi tối đa (microinvent.alerts.send-budget, 5 phút) + thời gian hỏi
+        // các nguồn → không có 2 instance cùng quét một tenant
+        runner.forEachTenant("alert-scan", Duration.ofMinutes(30), Duration.ofSeconds(30), tenant -> {
             AlertService.RunResult r = alerts.runForCurrentTenant();
             if (r.sent() > 0 || r.cleared() > 0 || !r.failedSources().isEmpty()) {
                 log.info("Cảnh báo tenant {}: {} đang có, gửi {}, hết {}, nguồn lỗi {}", tenant, r.found(), r.sent(),

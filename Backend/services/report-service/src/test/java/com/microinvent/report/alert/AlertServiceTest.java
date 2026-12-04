@@ -61,7 +61,7 @@ class AlertServiceTest {
     @BeforeEach
     void setUp() {
         service = new AlertService(inventory, sales, procurement, rental, notifications, products, states, settings,
-                new AlertProperties(Duration.ofMinutes(15), 24, 24, 24, 2), Clock.fixed(NOW, VN));
+                new AlertProperties(Duration.ofMinutes(15), 24, 24, 24, 2, Duration.ofMinutes(5)), Clock.fixed(NOW, VN));
         when(settings.load()).thenReturn(new AlertSettings.Values(3, 7, 30));
         when(inventory.alerts(anyInt(), anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of()));
         when(sales.alerts(anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of()));
@@ -83,7 +83,9 @@ class AlertServiceTest {
         assertThat(req.getValue().title()).isEqualTo("Tồn dưới ngưỡng: SP05 – Chuột");
         assertThat(req.getValue().warehouseId()).isEqualTo(1);
         assertThat(req.getValue().roles()).containsExactly("MANAGER");
-        verify(states).markSent("inventory", lowStock(5), RUN);
+        assertThat(req.getValue().dedupeKey()).isEqualTo(lowStock(5).key() + "@20261201100000#1");
+        verify(states).insertPending("inventory", lowStock(5), RUN); // ghi "chưa gửi" trước khi gửi
+        verify(states).markSent(lowStock(5).key(), RUN);
         verify(sales).alerts(30, 24);
         verify(rental).alerts(7);
         assertThat(r.sent()).isEqualTo(1);
@@ -94,7 +96,7 @@ class AlertServiceTest {
     void knownAlertWithinRepeatWindowIsOnlyTouched() {
         when(inventory.alerts(anyInt(), anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(lowStock(5))));
         when(states.findBySources(anyCollection())).thenReturn(Map.of(lowStock(5).key(),
-                new AlertStateDao.State(lowStock(5).key(), RUN.minusDays(2), RUN.minusHours(3))));
+                new AlertStateDao.State(lowStock(5).key(), RUN.minusDays(2), RUN.minusHours(3), 1)));
 
         service.runForCurrentTenant();
 
@@ -106,12 +108,15 @@ class AlertServiceTest {
     void knownAlertOlderThanRepeatHoursIsSentAgain() {
         when(inventory.alerts(anyInt(), anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(lowStock(5))));
         when(states.findBySources(anyCollection())).thenReturn(Map.of(lowStock(5).key(),
-                new AlertStateDao.State(lowStock(5).key(), RUN.minusDays(2), RUN.minusHours(24))));
+                new AlertStateDao.State(lowStock(5).key(), RUN.minusDays(2), RUN.minusHours(24), 1)));
 
         service.runForCurrentTenant();
 
-        verify(notifications).create(any());
-        verify(states).markSent("inventory", lowStock(5), RUN);
+        ArgumentCaptor<NotificationClient.Request> req = ArgumentCaptor.forClass(NotificationClient.Request.class);
+        verify(notifications).create(req.capture());
+        assertThat(req.getValue().dedupeKey()).isEqualTo(lowStock(5).key() + "@20261129100000#2"); // lần nhắc = khóa mới
+        verify(states).markSent(lowStock(5).key(), RUN);
+        verify(states, never()).insertPending(any(), any(), any());
     }
 
     @Test
@@ -132,25 +137,62 @@ class AlertServiceTest {
         when(inventory.alerts(anyInt(), anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(lowStock(5))));
         when(sales.alerts(anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(debt(9))));
         when(states.findBySources(anyCollection())).thenReturn(Map.of(debt(9).key(),
-                new AlertStateDao.State(debt(9).key(), RUN.minusDays(3), RUN.minusDays(2))));
+                new AlertStateDao.State(debt(9).key(), RUN.minusDays(3), RUN.minusDays(2), 1)));
         when(notifications.create(any())).thenThrow(feign(503));
 
         AlertService.RunResult r = service.runForCurrentTenant();
 
         verify(notifications, times(1)).create(any()); // dừng sau lỗi đầu tiên
-        verify(states, never()).markSent(any(), any(), any());
+        verify(states, never()).markSent(any(), any());
+        verify(states).insertPending("inventory", lowStock(5), RUN); // mới → vẫn được ghi "chưa gửi", lượt sau gửi
         verify(states).touch(debt(9).key(), RUN); // đã biết → giữ, không bị xóa
         assertThat(r.sent()).isZero();
     }
 
     @Test
-    void rejectedAlertIsRecordedSoItIsNotRetriedForever() {
+    void unsentAlertIsRetriedWithSameDedupeKey() {
+        // lượt trước ghi "chưa gửi" rồi gửi lỗi / hết giờ chờ → lượt này gửi lại đúng khóa cũ (#1)
         when(sales.alerts(anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(debt(9))));
-        when(notifications.create(any())).thenThrow(feign(400));
+        when(states.findBySources(anyCollection())).thenReturn(Map.of(debt(9).key(),
+                new AlertStateDao.State(debt(9).key(), RUN.minusMinutes(15), null, 0)));
 
         service.runForCurrentTenant();
 
-        verify(states).markSent("sales", debt(9), RUN);
+        ArgumentCaptor<NotificationClient.Request> req = ArgumentCaptor.forClass(NotificationClient.Request.class);
+        verify(notifications).create(req.capture());
+        assertThat(req.getValue().dedupeKey()).isEqualTo(debt(9).key() + "@20261201094500#1");
+        verify(states).markSent(debt(9).key(), RUN);
+    }
+
+    @Test
+    void rejectedAlertStaysPendingAndOthersAreStillSent() {
+        when(sales.alerts(anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(debt(9), debt(10))));
+        when(notifications.create(any())).thenThrow(feign(400)).thenReturn(ApiResponse.ok(Map.of("created", 1)));
+
+        AlertService.RunResult r = service.runForCurrentTenant();
+
+        verify(notifications, times(2)).create(any()); // 400 không dừng cả lượt
+        verify(states, never()).markSent(debt(9).key(), RUN); // không đánh dấu đã gửi → không mất cảnh báo
+        verify(states).markSent(debt(10).key(), RUN);
+        assertThat(r.sent()).isEqualTo(1);
+    }
+
+    @Test
+    void stopsWhenSendBudgetIsUsedUp() {
+        // mỗi lần gửi tốn 3 phút, ngân sách 5 phút → gửi 2 rồi dừng, phần còn lại để lượt sau
+        StepClock clock = new StepClock(NOW, Duration.ofMinutes(3));
+        service = new AlertService(inventory, sales, procurement, rental, notifications, products, states, settings,
+                new AlertProperties(Duration.ofMinutes(15), 24, 24, 24, 100, Duration.ofMinutes(5)), clock);
+        when(sales.alerts(anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(debt(1), debt(2), debt(3))));
+        when(notifications.create(any())).thenAnswer(inv -> {
+            clock.tick();
+            return ApiResponse.ok(Map.of("created", 1));
+        });
+
+        AlertService.RunResult r = service.runForCurrentTenant();
+
+        assertThat(r.sent()).isEqualTo(2);
+        verify(states, never()).markSent(debt(3).key(), RUN);
     }
 
     @Test
@@ -161,7 +203,8 @@ class AlertServiceTest {
 
         assertThat(r.sent()).isEqualTo(2);
         verify(notifications, times(2)).create(any());
-        verify(states, never()).markSent("sales", debt(3), RUN);
+        verify(states, never()).markSent(debt(3).key(), RUN);
+        verify(states).insertPending("sales", debt(3), RUN);
     }
 
     @Test
@@ -174,9 +217,40 @@ class AlertServiceTest {
 
     @Test
     void unknownProductFallsBackToId() {
-        NotificationClient.Request req = AlertService.request(lowStock(77), Map.of());
+        NotificationClient.Request req = AlertService.request(lowStock(77), Map.of(), "k");
         assertThat(req.title()).isEqualTo("Tồn dưới ngưỡng: sản phẩm #77");
         assertThat(req.roles()).containsExactly("MANAGER");
+        assertThat(req.dedupeKey()).isEqualTo("k");
+    }
+
+    /** Đồng hồ đứng yên, chỉ tiến khi gọi tick(). */
+    static final class StepClock extends Clock {
+        private Instant now;
+        private final Duration step;
+
+        StepClock(Instant start, Duration step) {
+            this.now = start;
+            this.step = step;
+        }
+
+        void tick() {
+            now = now.plus(step);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return VN;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 
     private static FeignException feign(int status) {

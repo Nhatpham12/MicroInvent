@@ -102,4 +102,16 @@ class WarrantyServiceTest {
         assertThatThrownBy(() -> service.lookup("SN1", "LAP01")).extracting(e -> ((BusinessException) e).getCode())
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);
     }
+
+    @Test
+    void serialWithPathCharactersStillSearchesSalesButSkipsInventory() {
+        when(documents.soldLinesBySerial("A/B")).thenReturn(List.of());
+
+        WarrantyLookupResponse r = service.lookup("A/B", null);
+
+        assertThat(r.current().available()).isFalse();
+        org.mockito.Mockito.verifyNoInteractions(stock);
+        assertThatThrownBy(() -> service.lookup("x".repeat(256), null))
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
 }

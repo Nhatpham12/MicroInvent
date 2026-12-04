@@ -53,6 +53,10 @@ public class Notification {
     @Column(name = "ref_id")
     private Integer refId;
 
+    /** Khóa chống tạo trùng do bên gọi đặt (null = không chống trùng). */
+    @Column(name = "dedupe_key", length = 190)
+    private String dedupeKey;
+
     @Column(name = "is_read", nullable = false)
     private boolean read;
 
