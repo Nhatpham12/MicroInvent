@@ -14,6 +14,7 @@ import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -90,8 +91,13 @@ public class NotificationService {
     /** Như trên với danh sách người nhận đã xác định (RecipientResolver); rỗng = không tạo gì. */
     public int create(CreateNotificationRequest req, List<Integer> userIds) {
         String tenant = TenantContext.get() != null ? TenantContext.get() : defaultTenant;
+        Set<Integer> recipients = new LinkedHashSet<>(userIds);
+        String dedupeKey = StringUtils.hasText(req.dedupeKey()) ? req.dedupeKey().trim() : null;
+        if (dedupeKey != null && !recipients.isEmpty()) {
+            recipients.removeAll(repository.findUserIdsWithDedupeKey(dedupeKey, recipients));
+        }
         List<Notification> saved = new ArrayList<>();
-        for (Integer userId : new LinkedHashSet<>(userIds)) {
+        for (Integer userId : recipients) {
             Notification n = new Notification();
             n.setUserId(userId);
             n.setWarehouseId(req.warehouseId());
@@ -100,6 +106,7 @@ public class NotificationService {
             n.setMessage(StringUtils.hasText(req.message()) ? req.message().trim() : null);
             n.setRefType(StringUtils.hasText(req.refType()) ? req.refType().trim() : null);
             n.setRefId(req.refId());
+            n.setDedupeKey(dedupeKey);
             saved.add(n);
         }
         if (saved.isEmpty()) {
