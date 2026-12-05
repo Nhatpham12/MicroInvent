@@ -119,6 +119,9 @@ public class SalesReturnService {
 
     /** Lập phiếu DRAFT, chốt phí; có hàng đổi thì lập phiếu xuất mới tại kho nhận trả và giữ hàng (thiếu → 409). */
     public SalesReturnResponse create(SalesReturnRequest req) {
+        // Khóa phiếu xuất gốc tới hết transaction: 2 phiếu đổi trả cùng lúc của 1 phiếu xuất chạy tuần tự, phiếu sau
+        // thấy hàng phiếu trước đã trả (không thì cả 2 cùng qua kiểm "không trả quá số đã bán").
+        slips.lock(req.exportSlipId());
         SalesReturn r = build(req, null);
         r.setCode(nextCode(LocalDate.now(clock).getYear()));
         r.setReason(trimToNull(req.reason()));

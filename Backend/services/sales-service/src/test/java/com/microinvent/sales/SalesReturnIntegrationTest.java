@@ -35,8 +35,14 @@ import com.microinvent.sales.web.dto.SalesReturnResponse;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -180,6 +186,44 @@ class SalesReturnIntegrationTest {
         service.cancel(draft.id());
         assertThat(service.quote(req(1, List.of(item(plainItem, 5, null)), null)).returnValue())
                 .isEqualByComparingTo("550000");
+    }
+
+    @Test
+    void parallelDraftsCannotReturnMoreThanSold() throws Exception {
+        // 4 phiếu cùng lúc, mỗi phiếu trả 4 / 5 cái: chỉ 1 phiếu được lập, còn lại 400
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<String>> results = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                results.add(pool.submit(() -> {
+                    UserContextHolder.set(MANAGER);
+                    try {
+                        start.await();
+                        service.create(req(1, List.of(item(plainItem, 4, null)), null));
+                        return "OK";
+                    } catch (BusinessException ex) {
+                        return ex.getCode().name();
+                    } finally {
+                        UserContextHolder.clear();
+                    }
+                }));
+            }
+            start.countDown();
+            List<String> codes = new ArrayList<>();
+            for (Future<String> f : results) {
+                codes.add(f.get(60, TimeUnit.SECONDS));
+            }
+            assertThat(codes).containsOnly("OK", ErrorCode.VALIDATION_ERROR.name());
+            assertThat(codes).filteredOn("OK"::equals).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        Integer returned = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(i.qty), 0) FROM sales_return_items i JOIN sales_returns r ON r.id = i.return_id
+                 WHERE i.export_item_id = ? AND r.status <> 'CANCELLED'
+                """, Integer.class, plainItem);
+        assertThat(returned).isEqualTo(4);
     }
 
     @Test
