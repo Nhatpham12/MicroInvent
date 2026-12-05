@@ -24,6 +24,7 @@ import com.microinvent.inventory.repository.WarehouseRepository;
 import com.microinvent.inventory.web.dto.ProductStockView;
 import com.microinvent.inventory.web.dto.StockItemView;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -125,6 +126,24 @@ class StockQueryServiceTest {
         assertThat(v.history()).extracting(m -> m.movementType())
                 .containsExactly(StockMovement.Type.IMPORT, StockMovement.Type.EXPORT);
         assertThatThrownBy(() -> service.bySerial("NOPE")).extracting("code").isEqualTo(ErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    void listsRejectOffsetBeyondIntAndDatesOutsideDbRange() {
+        PageRequest huge = PageRequest.of(Integer.MAX_VALUE, 100);
+        PageRequest ok = PageRequest.of(0, 20);
+        assertThatThrownBy(() -> service.list(null, null, null, huge))
+                .extracting("code").isEqualTo(ErrorCode.BAD_REQUEST);
+        assertThatThrownBy(() -> service.listItems(null, null, null, null, huge))
+                .extracting("code").isEqualTo(ErrorCode.BAD_REQUEST);
+        assertThatThrownBy(() -> service.listMovements(null, null, null, null, null, huge))
+                .extracting("code").isEqualTo(ErrorCode.BAD_REQUEST);
+        for (LocalDate bad : List.of(LocalDate.of(9999, 12, 31), LocalDate.MAX, LocalDate.of(0, 1, 1))) {
+            assertThatThrownBy(() -> service.listMovements(null, null, null, bad, null, ok))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+            assertThatThrownBy(() -> service.listMovements(null, null, null, null, bad, ok))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
     }
 
     @Test

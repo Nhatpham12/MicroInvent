@@ -21,6 +21,7 @@ import com.microinvent.inventory.service.HoldService;
 import com.microinvent.inventory.service.InternalStockService;
 import com.microinvent.inventory.web.dto.HoldExtendRequest;
 import com.microinvent.inventory.web.dto.HoldRequest;
+import com.microinvent.inventory.web.dto.HoldView;
 import com.microinvent.inventory.web.dto.StockReceiveRequest;
 import com.microinvent.inventory.web.dto.StockReserveRequest;
 import java.math.BigDecimal;
@@ -196,6 +197,37 @@ class InventoryIntegrationTest {
         assertThat(results).filteredOn(r -> r instanceof BusinessException)
                 .extracting(r -> ((BusinessException) r).getCode()).containsOnly(ErrorCode.STOCK_NOT_ENOUGH);
         assertThat(balance(product).available()).isZero();
+    }
+
+    /** Nhiều request nhả / tự hết hạn cùng một lượt giữ: chỉ trừ qty_hold đúng 1 lần, request sau thấy trạng thái mới. */
+    @Test
+    void concurrentReleaseAndExpireOfSameHoldReturnQuantityOnce() throws Exception {
+        int product = PRODUCT.getAndIncrement();
+        receive(product, 20, null);
+        UserContextHolder.set(ADMIN);
+        Long id;
+        try {
+            holdService.create(new HoldRequest(warehouseId, product, 10, null, null, "Khác", null));
+            id = holdService.create(new HoldRequest(warehouseId, product, 3, null, null, "A",
+                    LocalDateTime.now().plusSeconds(1))).get(0).id();
+        } finally {
+            UserContextHolder.clear();
+        }
+        sleepQuietly(1500); // đã quá hạn: job hết hạn cũng tranh nhả
+
+        List<Object> results = runConcurrently(8, i -> () -> {
+            UserContextHolder.set(ADMIN);
+            try {
+                return i % 2 == 0 ? (Object) holdService.release(id) : (Object) holdService.expire(id);
+            } finally {
+                UserContextHolder.clear();
+            }
+        });
+
+        assertThat(balance(product).getQtyHold()).isEqualTo(10);
+        assertThat(results).filteredOn(r -> r instanceof HoldView || Boolean.TRUE.equals(r)).hasSize(1);
+        assertThat(results).filteredOn(r -> r instanceof Exception)
+                .allSatisfy(r -> assertThat(((BusinessException) r).getCode()).isEqualTo(ErrorCode.CONFLICT));
     }
 
     @Test

@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -74,6 +75,16 @@ public class GlobalExceptionHandler {
         Throwable root = ex.getMostSpecificCause();
         log.warn("Vi phạm ràng buộc dữ liệu: {}", root.getMessage());
         return build(ErrorCode.CONFLICT, "Dữ liệu đã tồn tại hoặc bị trùng, vui lòng tải lại và thử lại", null);
+    }
+
+    /**
+     * Deadlock / hết thời gian chờ khóa dòng khi 2 request cùng ghi một chứng từ: request thua bị DB rollback,
+     * dữ liệu vẫn đúng – báo 409 để client tải lại và thử lại thay vì 500.
+     */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<ApiResponse<Void>> handleLockFailure(PessimisticLockingFailureException ex) {
+        log.warn("Xung đột khóa dữ liệu: {}", ex.getMostSpecificCause().getMessage());
+        return build(ErrorCode.CONFLICT, "Dữ liệu đang được người khác cập nhật, vui lòng thử lại", null);
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

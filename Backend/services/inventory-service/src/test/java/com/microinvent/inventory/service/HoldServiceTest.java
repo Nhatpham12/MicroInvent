@@ -136,6 +136,16 @@ class HoldServiceTest {
     }
 
     @Test
+    void createAndExtendRejectExpiryBeyondDbRange() {
+        LocalDateTime bad = LocalDateTime.of(10000, 1, 1, 0, 0);
+        assertThatThrownBy(() -> service.create(new HoldRequest(1, 5, 1, null, null, null, bad)))
+                .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        when(holds.lockById(77L)).thenReturn(Optional.of(manualHold(NOW.plusDays(1))));
+        assertThatThrownBy(() -> service.extend(77L, new HoldExtendRequest(bad)))
+                .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
     void extendOnlyManualActiveAndLater() {
         StockHold h = manualHold(NOW.plusDays(1));
         when(holds.lockById(77L)).thenReturn(Optional.of(h));
@@ -155,7 +165,7 @@ class HoldServiceTest {
         balance.setQtyHold(4);
         StockHold h = manualHold(NOW.plusDays(1));
         h.setQty(4);
-        when(holds.findById(77L)).thenReturn(Optional.of(h));
+        key(77L, h);
         when(holds.lockById(77L)).thenReturn(Optional.of(h));
 
         assertThat(service.release(77L).status()).isEqualTo(StockHold.Status.RELEASED);
@@ -165,7 +175,8 @@ class HoldServiceTest {
         StockHold doc = manualHold(null);
         doc.setId(78L);
         doc.setRefType(StockHold.RefType.EXPORT_SLIP);
-        when(holds.findById(78L)).thenReturn(Optional.of(doc));
+        key(78L, doc);
+        when(holds.lockById(78L)).thenReturn(Optional.of(doc));
         assertThatThrownBy(() -> service.release(78L)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
     }
 
@@ -174,7 +185,7 @@ class HoldServiceTest {
         balance.setQtyHold(2);
         StockHold due = manualHold(NOW.minusMinutes(1));
         due.setQty(2);
-        when(holds.findById(77L)).thenReturn(Optional.of(due));
+        key(77L, due);
         when(holds.lockById(77L)).thenReturn(Optional.of(due));
 
         assertThat(service.expire(77L)).isTrue();
@@ -184,7 +195,7 @@ class HoldServiceTest {
 
         StockHold extended = manualHold(NOW.plusDays(1)); // được gia hạn trong lúc chờ khóa
         extended.setId(79L);
-        when(holds.findById(79L)).thenReturn(Optional.of(extended));
+        key(79L, extended);
         when(holds.lockById(79L)).thenReturn(Optional.of(extended));
         assertThat(service.expire(79L)).isFalse();
         assertThat(extended.getStatus()).isEqualTo(StockHold.Status.ACTIVE);
@@ -207,6 +218,14 @@ class HoldServiceTest {
                 .containsExactly(2, 0, 2);
         assertThatThrownBy(() -> service.markDamaged(new DamagedRequest(1, 5, 2, null)))
                 .extracting("code").isEqualTo(ErrorCode.STOCK_NOT_ENOUGH);
+    }
+
+    private void key(Long id, StockHold h) {
+        StockHoldRepository.HoldKey key = mock(StockHoldRepository.HoldKey.class);
+        when(key.getProductId()).thenReturn(h.getProductId());
+        when(key.getWarehouseId()).thenReturn(h.getWarehouseId());
+        when(key.getStockItemId()).thenReturn(h.getStockItemId());
+        when(holds.findKey(id)).thenReturn(Optional.of(key));
     }
 
     private static StockHold manualHold(LocalDateTime expiresAt) {

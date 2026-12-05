@@ -23,7 +23,8 @@ public class DownstreamErrorDecoder implements ErrorDecoder {
 
     @Override
     public Exception decode(String methodKey, Response response) {
-        if (response.status() >= 500) {
+        // 401 / sai khóa nội bộ: lỗi cấu hình giữa các service, không phải lỗi của người dùng (không trả 401 làm FE đăng xuất)
+        if (response.status() >= 500 || response.status() == 401) {
             return new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
         }
         try (InputStream body = response.body() == null ? null : response.body().asInputStream()) {
@@ -31,6 +32,9 @@ public class DownstreamErrorDecoder implements ErrorDecoder {
             String code = error == null ? "" : error.path("code").asText("");
             ErrorCode errorCode = Arrays.stream(ErrorCode.values()).filter(c -> c.name().equals(code)).findFirst()
                     .orElse(ErrorCode.BAD_REQUEST);
+            if (errorCode == ErrorCode.INTERNAL_KEY_INVALID) {
+                return new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
+            }
             Object details = error == null || error.path("details").isMissingNode() ? null
                     : mapper.convertValue(error.path("details"), Object.class);
             return new BusinessException(errorCode, error.path("message").asText(errorCode.defaultMessage()), details);

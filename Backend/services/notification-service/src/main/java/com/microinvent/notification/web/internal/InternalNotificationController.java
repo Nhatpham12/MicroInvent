@@ -2,6 +2,7 @@ package com.microinvent.notification.web.internal;
 
 import com.microinvent.common.web.ApiResponse;
 import com.microinvent.notification.service.NotificationService;
+import com.microinvent.notification.service.RecipientResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -20,15 +21,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class InternalNotificationController {
 
     private final NotificationService service;
+    private final RecipientResolver recipients;
 
-    public InternalNotificationController(NotificationService service) {
+    public InternalNotificationController(NotificationService service, RecipientResolver recipients) {
         this.service = service;
+        this.recipients = recipients;
     }
 
-    @Operation(summary = "Tạo cảnh báo cho danh sách người nhận và đẩy realtime")
+    @Operation(summary = "Tạo cảnh báo cho danh sách người nhận (hoặc mọi người dùng của kho) và đẩy realtime")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<Map<String, Integer>> create(@Valid @RequestBody CreateNotificationRequest req) {
-        return ApiResponse.ok(Map.of("created", service.create(req)));
+        return ApiResponse.ok(Map.of("created", service.create(req, recipients.resolve(req))));
     }
 }

@@ -25,6 +25,7 @@ import com.microinvent.sales.domain.VatRate;
 import com.microinvent.sales.repository.ExportSlipRepository;
 import com.microinvent.sales.web.dto.ExportSlipRequest;
 import com.microinvent.sales.web.dto.ExportSlipResponse;
+import com.microinvent.sales.web.dto.SplitRequest;
 import com.microinvent.tenant.outbox.OutboxWriter;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -38,6 +39,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 class ExportSlipServiceTest {
 
@@ -63,7 +66,9 @@ class ExportSlipServiceTest {
         inventory = mock(InventoryClient.class);
         catalog = mock(CatalogClient.class);
         outbox = mock(OutboxWriter.class);
-        service = new ExportSlipService(slips, inventory, catalog, outbox);
+        service = new ExportSlipService(slips, inventory, catalog, outbox,
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
+        when(inventory.warehouse(any())).thenAnswer(inv -> warehouse(inv.getArgument(0), "ACTIVE", false));
         UserContextHolder.set(STOREKEEPER);
         when(slips.saveAndFlush(any(ExportSlip.class))).thenAnswer(inv -> {
             ExportSlip s = inv.getArgument(0);
@@ -248,6 +253,163 @@ class ExportSlipServiceTest {
     }
 
     @Test
+    void createTakesSlipNumberAfterReservingStock() {
+        ExportSlipResponse r = service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+
+        InOrder order = inOrder(catalog, slips, inventory);
+        order.verify(catalog).products(any());
+        order.verify(slips).saveAndFlush(any());
+        order.verify(inventory).reserve(anyString(), any());
+        order.verify(slips).nextSequence("PXK", LocalDate.now().getYear());
+        assertThat(r.code()).isEqualTo("PXK-" + LocalDate.now().getYear() + "-0003");
+    }
+
+    @Test
+    void reserveTimeoutWaitsForInFlightReserveThenReleases() {
+        when(inventory.reserve(anyString(), any()))
+                .thenThrow(new BusinessException(ErrorCode.SERVICE_UNAVAILABLE)) // hết thời gian chờ
+                .thenThrow(new BusinessException(ErrorCode.DUPLICATE_REQUEST)) // inventory vẫn đang giữ
+                .thenReturn(null); // đã giữ xong, trả kết quả cũ
+
+        assertThatThrownBy(() -> service.create(request(VatRate.NONE, line(7, 2, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        InOrder order = inOrder(inventory);
+        order.verify(inventory, org.mockito.Mockito.times(3)).reserve(keys.capture(), any());
+        order.verify(inventory).release(startsWith("EXPORT_SLIP:9:timeout:"),
+                eq(new InventoryClient.ReleaseRequest("EXPORT_SLIP", 9)));
+        assertThat(keys.getAllValues()).hasSize(3).allMatch(k -> k.equals(keys.getAllValues().get(0)));
+    }
+
+    @Test
+    void editOfReservedSlipInLockedWarehouseFailsBeforeReleasingAnything() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        when(inventory.warehouse(1)).thenReturn(warehouse(1, "ACTIVE", true));
+
+        assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 2, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        UserContextHolder.set(MANAGER); // có quyền cả kho 2
+        assertThatThrownBy(() -> service.split(9, new SplitRequest(List.of(new SplitRequest.Allocation(2,
+                List.of(new SplitRequest.Line(7, 1, null)))))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        verify(inventory, never()).release(anyString(), any());
+        assertThat(saved.isStockReserved()).isTrue();
+    }
+
+    @Test
+    void failedRestoreMarksSlipUnreservedAfterRollback() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        service.confirm(9);
+        when(inventory.reserve(anyString(), any())).thenThrow(
+                new BusinessException(ErrorCode.CONFLICT, "Kho HN01 đang khóa giao dịch để kiểm kê"));
+
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 5, "50", null))))
+                    .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+            verify(inventory).reserve(startsWith("EXPORT_SLIP:9:restore:"), any());
+            verify(slips, never()).markUnreserved(9); // chưa rollback thì chưa đánh dấu
+            org.springframework.transaction.support.TransactionSynchronizationUtils.invokeAfterCompletion(
+                    org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations(),
+                    org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        verify(slips).markUnreserved(9);
+    }
+
+    @Test
+    void failedRestoreTellsUserSlipLostItsHolds() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        when(inventory.reserve(anyString(), any())).thenThrow(
+                new BusinessException(ErrorCode.CONFLICT, "Kho HN01 đang khóa giao dịch để kiểm kê"));
+
+        assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 5, "50", null))))
+                .hasMessageStartingWith("Kho HN01 đang khóa giao dịch để kiểm kê")
+                .hasMessageContaining("chưa giữ hàng");
+    }
+
+    @Test
+    void rejectsTotalBeyondDecimalColumnBeforeSaving() {
+        assertThatThrownBy(() -> service.create(request(VatRate.NONE,
+                line(7, 10, "9999999999999999.99", null))))
+                .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        verify(slips, never()).saveAndFlush(any());
+        verify(inventory, never()).reserve(anyString(), any());
+    }
+
+    @Test
+    void rejectsDepositAboveTotal() {
+        ExportSlipRequest base = request(VatRate.NONE, line(7, 1, "100", null));
+        ExportSlipRequest tooMuch = new ExportSlipRequest(base.warehouseId(), base.exportType(), base.customerId(),
+                null, null, base.vatRate(), new BigDecimal("100.01"), null, null, null, base.lines());
+        assertThatThrownBy(() -> service.create(tooMuch)).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+
+        ExportSlipRequest exact = new ExportSlipRequest(base.warehouseId(), base.exportType(), base.customerId(),
+                null, null, base.vatRate(), new BigDecimal("100"), null, null, null, base.lines());
+        assertThat(service.create(exact).depositAmount()).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void exportKeyIsStablePerSlipButDiffersWhenIdIsReused() {
+        ExportSlip a = new ExportSlip();
+        a.setId(1);
+        a.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 3, 9, 0, 0));
+        ExportSlip sameIdAfterDbReset = new ExportSlip();
+        sameIdAfterDbReset.setId(1);
+        sameIdAfterDbReset.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 3, 10, 30, 0));
+
+        assertThat(ExportSlipService.exportKey(a)).isEqualTo(ExportSlipService.exportKey(a))
+                .startsWith("EXPORT_SLIP:1:").endsWith(":export")
+                .isNotEqualTo(ExportSlipService.exportKey(sameIdAfterDbReset));
+    }
+
+    @Test
+    void listRejectsDatesOutsideDbRange() {
+        Pageable page = PageRequest.of(0, 20);
+        for (LocalDate bad : List.of(LocalDate.of(9999, 12, 31), LocalDate.MAX, LocalDate.of(0, 1, 1), LocalDate.MIN)) {
+            assertThatThrownBy(() -> service.list(null, null, null, null, bad, null, null, page))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+            assertThatThrownBy(() -> service.list(null, null, null, null, null, bad, null, page))
+                    .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    @Test
+    void createRejectsQtyOverflowAcrossLinesAndDueDateOutsideDbRange() {
+        assertThatThrownBy(() -> service.create(request(VatRate.NONE, line(7, 2_000_000_000, "1", null),
+                line(7, 2_000_000_000, "1", null)))).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        for (LocalDate bad : List.of(LocalDate.of(10000, 1, 1), LocalDate.of(-5000, 1, 1))) {
+            assertThatThrownBy(() -> service.create(new ExportSlipRequest(1, null, 5, null, null, null, null, bad, null,
+                    null, List.of(line(7, 1, "1", null))))).extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+        verify(inventory, never()).reserve(anyString(), any());
+    }
+
+    @Test
+    void paidSlipCannotBeEditedOrCancelledUntilRefunded() {
+        service.create(request(VatRate.NONE, line(7, 2, "50", null)));
+        when(slips.lock(9)).thenReturn(Optional.of(saved));
+        service.confirm(9);
+        saved.setPaidAmount(new BigDecimal("40"));
+
+        assertThatThrownBy(() -> service.cancel(9)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        assertThatThrownBy(() -> service.update(9, request(VatRate.NONE, line(7, 3, "50", null))))
+                .extracting("code").isEqualTo(ErrorCode.CONFLICT);
+        verify(inventory, never()).release(anyString(), any());
+        assertThat(saved.getStatus()).isEqualTo(ExportSlip.Status.CONFIRMED);
+        assertThat(saved.getTotalAmount()).isEqualByComparingTo("100");
+
+        saved.setPaidAmount(new BigDecimal("0.00")); // đã hoàn hết tiền
+        service.cancel(9);
+        assertThat(saved.getStatus()).isEqualTo(ExportSlip.Status.CANCELLED);
+    }
+
+    @Test
     void updateConfirmedGoesBackToPending() {
         service.create(request(VatRate.NONE, line(7, 2, "50", null)));
         when(slips.lock(9)).thenReturn(Optional.of(saved));
@@ -379,6 +541,11 @@ class ExportSlipServiceTest {
     private static com.microinvent.sales.web.dto.SplitRequest.Line splitLine(int productId, int qty,
             List<String> serials) {
         return new com.microinvent.sales.web.dto.SplitRequest.Line(productId, qty, serials);
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode warehouse(int id, String status, boolean locked) {
+        return JSON.valueToTree(Map.of("data", Map.of("id", id, "code", "HN0" + id, "status", status,
+                "isStocktakeLocked", locked)));
     }
 
     private static ExportSlipRequest request(VatRate vat, ExportSlipRequest.Line... lines) {

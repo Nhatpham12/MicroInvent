@@ -77,7 +77,7 @@ class NotificationServiceTest {
     void createSavesOneRowPerDistinctUserAndPushesWithTenant() {
         TenantContext.set("acme");
         int created = service.create(new CreateNotificationRequest(List.of(7, 8, 7), 1,
-                Notification.Type.LOW_STOCK, " Tồn thấp ", "ISR còn 1", "PRODUCT", 9));
+                Notification.Type.LOW_STOCK, " Tồn thấp ", "ISR còn 1", "PRODUCT", 9, null));
 
         assertThat(created).isEqualTo(2);
         verify(repo).saveAll(anyList());

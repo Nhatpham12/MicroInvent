@@ -10,4 +10,7 @@ ARG MODULE
 WORKDIR /app
 COPY --from=build /src/${MODULE}/target/*.jar app.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+# Giờ hệ thống của app là giờ Việt Nam (như máy dev và MySQL): image mặc định UTC → giờ client gửi lên
+# (hạn giữ hàng, ngày thanh toán…) bị hiểu là UTC, lưu lệch 7 tiếng; ngày trả về cũng lệch 7 tiếng.
+ENV TZ=Asia/Ho_Chi_Minh
+ENTRYPOINT ["java", "-Duser.timezone=Asia/Ho_Chi_Minh", "-jar", "/app/app.jar"]
