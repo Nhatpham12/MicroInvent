@@ -256,6 +256,10 @@ class RentalIntegrationTest {
         assertThat(in.getValue().refId()).isEqualTo(r.returns().get(0).id());
         assertThat(in.getValue().lines()).singleElement().extracting(InventoryClient.ReturnLine::qty).isEqualTo(2);
         Integer id = r.id();
+        assertThat(jdbc.queryForObject("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.status')) FROM outbox_events
+                 WHERE aggregate_id = ? AND event_type = 'rental.returned'
+                """, String.class, id)).isEqualTo("CANCELLED");
         assertCode(() -> rentals.cancel(id), ErrorCode.CONFLICT);
         assertCode(() -> rentals.update(id, new RentalUpdateRequest(TODAY.plusDays(9), null, null)), ErrorCode.CONFLICT);
 
@@ -282,6 +286,30 @@ class RentalIntegrationTest {
                 null, null, List.of(line(PLAIN, 1, null, null)))), ErrorCode.VALIDATION_ERROR);
         assertCode(() -> rentals.get(999999), ErrorCode.NOT_FOUND);
         assertCode(() -> rentals.dueSoon(-1, null, PageRequest.of(0, 5)), ErrorCode.BAD_REQUEST);
+    }
+
+    @Test
+    void amountsOverDecimalColumnAre400NotConflict() {
+        // tiền thuê vượt DECIMAL(18,2) khi lập phiếu: 400, chưa giữ hàng
+        assertCode(() -> rentals.create(rent(TODAY, TODAY.plusDays(3), null,
+                line(PLAIN, 1, new BigDecimal("9999999999999999.99"), null))), ErrorCode.VALIDATION_ERROR);
+        verify(inventory, never()).reserve(anyString(), any());
+
+        // gia hạn tới năm 9999 làm tiền thuê vượt cột: 400, hạn trả giữ nguyên
+        RentalResponse r = rentals.create(rent(TODAY, TODAY.plusDays(2), null,
+                line(PLAIN, 1, new BigDecimal("10000000000"), null)));
+        Integer id = r.id();
+        assertCode(() -> rentals.update(id, new RentalUpdateRequest(LocalDate.of(9999, 12, 31), null, null)),
+                ErrorCode.VALIDATION_ERROR);
+        assertThat(rentals.get(id).dueDate()).isEqualTo(TODAY.plusDays(2));
+
+        // tiền phạt vượt cột: thuê 1 ngày (01/11 → 02/11) giá 10^15, trả hôm nay quá hạn 38 ngày → 400, chưa nhận hàng
+        RentalResponse late = rentals.create(rent(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 2), null,
+                line(PLAIN, 1, new BigDecimal("1000000000000000"), null)));
+        assertCode(() -> rentals.returnItems(late.id(), new RentalReturnRequest(1, null, null,
+                List.of(new RentalReturnRequest.ReturnLine(late.items().get(0).id(), 1, null, null)))),
+                ErrorCode.VALIDATION_ERROR);
+        verify(inventory, never()).returnIn(anyString(), any());
     }
 
     @Test

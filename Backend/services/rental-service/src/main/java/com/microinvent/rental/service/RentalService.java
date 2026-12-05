@@ -278,7 +278,7 @@ public class RentalService {
             }
             checkReturnLine(i, l);
         }
-        doReturn(c, req.returnWarehouseId(), date, trimToNull(req.note()), req.items(), true);
+        doReturn(c, req.returnWarehouseId(), date, trimToNull(req.note()), req.items(), false);
         return RentalResponse.of(c, today, true);
     }
 
@@ -306,21 +306,22 @@ public class RentalService {
     }
 
     /**
-     * Ghi phiếu trả (PTH-), gọi inventory nhận lại hàng, cập nhật số đã trả + trạng thái. {@code withPenalty = false}
-     * khi hủy phiếu.
+     * Ghi phiếu trả (PTH-), gọi inventory nhận lại hàng, cập nhật số đã trả + trạng thái. {@code cancelling = true}
+     * khi hủy phiếu: không phạt, trạng thái CANCELLED.
      */
     private RentalReturn doReturn(RentalContract c, Integer warehouseId, LocalDate date, String note,
-            List<RentalReturnRequest.ReturnLine> lines, boolean withPenalty) {
+            List<RentalReturnRequest.ReturnLine> lines, boolean cancelling) {
         Map<Long, RentalItem> itemById = c.getItems().stream()
                 .collect(Collectors.toMap(RentalItem::getId, i -> i));
         int overdueDays = (int) Math.max(0, ChronoUnit.DAYS.between(c.getDueDate(), date));
         BigDecimal penalty = BigDecimal.ZERO;
-        if (withPenalty && overdueDays >= penaltyGraceDays) {
+        if (!cancelling && overdueDays >= penaltyGraceDays) {
             for (RentalReturnRequest.ReturnLine l : lines) {
                 penalty = penalty.add(itemById.get(l.rentalItemId()).getDailyRate()
                         .multiply(BigDecimal.valueOf((long) l.qty() * overdueDays)));
             }
         }
+        checkAmount("returnDate", "Tổng tiền phạt", c.getPenaltyAmount().add(penalty));
         BigDecimal depositLeft = c.getDepositAmount().subtract(c.getDepositDeducted());
         BigDecimal deducted = penalty.min(depositLeft.max(BigDecimal.ZERO));
 
@@ -371,7 +372,8 @@ public class RentalService {
         c.setPenaltyAmount(c.getPenaltyAmount().add(penalty));
         c.setDepositDeducted(c.getDepositDeducted().add(deducted));
         boolean all = c.getItems().stream().allMatch(i -> i.remaining() == 0);
-        c.setStatus(all ? RentalContract.Status.RETURNED : RentalContract.Status.PARTIAL_RETURNED);
+        c.setStatus(cancelling ? RentalContract.Status.CANCELLED
+                : all ? RentalContract.Status.RETURNED : RentalContract.Status.PARTIAL_RETURNED);
         outbox.append(EventTypes.RENTAL_RETURNED, REF_TYPE, c.getId(), returnedPayload(c, r));
         return r;
     }
@@ -389,8 +391,7 @@ public class RentalService {
                 .map(i -> new RentalReturnRequest.ReturnLine(i.getId(), i.getQty(), i.getSerials(),
                         RentalReturnItem.Condition.GOOD))
                 .toList();
-        doReturn(c, c.getWarehouseId(), today(), "Hủy phiếu – nhận lại toàn bộ hàng", all, false);
-        c.setStatus(RentalContract.Status.CANCELLED);
+        doReturn(c, c.getWarehouseId(), today(), "Hủy phiếu – nhận lại toàn bộ hàng", all, true);
         return RentalResponse.of(c, today(), true);
     }
 
@@ -497,9 +498,21 @@ public class RentalService {
     /** Tiền thuê = Σ số lượng × giá thuê/ngày × số ngày (từ ngày bắt đầu tới hạn trả). */
     static void recalcRent(RentalContract c) {
         long days = ChronoUnit.DAYS.between(c.getStartDate(), c.getDueDate());
-        c.setTotalRent(c.getItems().stream()
+        BigDecimal total = c.getItems().stream()
                 .map(i -> i.getDailyRate().multiply(BigDecimal.valueOf(i.getQty() * days)))
-                .reduce(BigDecimal.ZERO, BigDecimal::add));
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        checkAmount("dueDate", "Tổng tiền thuê", total);
+        c.setTotalRent(total);
+    }
+
+    /** Lớn nhất của cột tiền DECIMAL(18,2). */
+    static final BigDecimal MAX_AMOUNT = new BigDecimal("9999999999999999.99");
+
+    /** Số tiền vượt cột DECIMAL(18,2) thì MySQL báo lỗi lúc lưu (trả nhầm 409 "dữ liệu bị trùng") → chặn trước, 400. */
+    static void checkAmount(String field, String label, BigDecimal amount) {
+        if (amount.compareTo(MAX_AMOUNT) > 0) {
+            throw invalid(field, label + " vượt giới hạn " + MAX_AMOUNT.toPlainString());
+        }
     }
 
     private RentalContract lock(Integer id) {
