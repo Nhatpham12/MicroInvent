@@ -3,6 +3,11 @@ package com.microinvent.inventory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -29,6 +34,7 @@ import com.microinvent.inventory.repository.StockItemRepository;
 import com.microinvent.inventory.repository.StockMovementRepository;
 import com.microinvent.inventory.repository.WarehouseRepository;
 import com.microinvent.inventory.service.InternalStockService;
+import com.microinvent.inventory.service.TransferOverdueSettings;
 import com.microinvent.inventory.service.TransferPdfService;
 import com.microinvent.inventory.service.TransferService;
 import com.microinvent.inventory.web.dto.StockReceiveRequest;
@@ -49,6 +55,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +67,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
@@ -105,6 +114,10 @@ class TransferIntegrationTest {
     CatalogClient catalog;
     @MockitoBean
     SettingsClient settings;
+    @MockitoSpyBean
+    TransferOverdueSettings overdueSettings;
+    /** Có lần đọc TRANSFER_OVERDUE_DAYS (có thể gọi identity) nào chạy trong transaction không. */
+    private final AtomicBoolean daysReadInTransaction = new AtomicBoolean();
 
     @Autowired
     TransferService transfers;
@@ -136,6 +149,12 @@ class TransferIntegrationTest {
         when(catalog.products(any())).thenAnswer(inv -> products(inv.getArgument(0)));
         // khác mặc định 3 của application.yml để thấy giá trị đọc từ identity được dùng
         when(settings.all()).thenReturn(ApiResponse.ok(Map.of("TRANSFER_OVERDUE_DAYS", "5")));
+        doAnswer(inv -> {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                daysReadInTransaction.set(true);
+            }
+            return inv.callRealMethod();
+        }).when(overdueSettings).days();
         UserContextHolder.set(MANAGER);
     }
 
@@ -254,6 +273,14 @@ class TransferIntegrationTest {
                 new TransferResolveRequest(TransferDiscrepancy.Resolution.LOSS, "Mất trên đường"));
         assertThat(item(sn.get(2)).getStatus()).isEqualTo(StockItem.Status.LOST);
         assertThat(onHandHoldTransit(serial, dst)).containsExactly(1, 0, 0);
+        // hàng mất phải để lại dấu vết ở nhật ký tồn kho đích (báo cáo nạp từ stock_movements)
+        StockMovement loss = movements.findByProductIdAndRefTypeAndRefIdOrderById(serial,
+                StockMovement.RefType.TRANSFER, t.id()).getLast();
+        assertThat(loss.getMovementType()).isEqualTo(StockMovement.Type.DAMAGED);
+        assertThat(loss.getWarehouseId()).isEqualTo(dst);
+        assertThat(List.of(loss.getQtyChange(), loss.getQtyBefore(), loss.getQtyAfter())).containsExactly(-1, 1, 0);
+        assertThat(loss.getUnitCost()).isEqualByComparingTo("200");
+        assertThat(loss.getStockItemId()).isEqualTo(item(sn.get(2)).getId());
         assertThat(transfers.complete(t.id()).status()).isEqualTo(StockTransfer.Status.COMPLETED);
     }
 
@@ -448,6 +475,51 @@ class TransferIntegrationTest {
                 ErrorCode.VALIDATION_ERROR);
         assertThat(transfers.get(id).status()).isEqualTo(StockTransfer.Status.APPROVED);
         assertThat(bal(plain, src).getQtyOnHand()).isEqualTo(1);
+    }
+
+    /** Ngày dự kiến đã qua → phiếu quá hạn ngay khi xuất: chặn từ đầu (400). Hôm nay vẫn được. */
+    @Test
+    void expectedDateInThePastIs400() {
+        int plain = PRODUCT.getAndIncrement();
+        receive(plain, 1, null, "10");
+        LocalDate yesterday = LocalDate.now().minusDays(1);
+        assertCode(() -> transfers.create(new TransferRequest(src, dst, yesterday, null, null,
+                List.of(line(plain, 1, null)))), ErrorCode.VALIDATION_ERROR);
+        Integer id = transfers.create(new TransferRequest(src, dst, LocalDate.now(), null, null,
+                List.of(line(plain, 1, null)))).id();
+        assertCode(() -> transfers.update(id, new TransferRequest(src, dst, yesterday, null, null,
+                List.of(line(plain, 1, null)))), ErrorCode.VALIDATION_ERROR);
+        transfers.approve(transfers.submit(id).id());
+        assertCode(() -> transfers.ship(id, new TransferShipRequest(null, null, null, yesterday)),
+                ErrorCode.VALIDATION_ERROR);
+        TransferView shipped = transfers.ship(id, new TransferShipRequest(null, null, null, LocalDate.now()));
+        assertThat(shipped.status()).isEqualTo(StockTransfer.Status.IN_TRANSIT);
+        assertThat(shipped.overdue()).isFalse();
+    }
+
+    /**
+     * Xuất kho giữ khóa phiếu / tồn / serial: không được gọi identity. Xem / lọc đọc số ngày trước khi mở transaction
+     * (identity chậm không giữ connection DB).
+     */
+    @Test
+    void overdueDaysReadOutsideTransactionAndNeverWhileShipping() {
+        int plain = PRODUCT.getAndIncrement();
+        receive(plain, 2, null, "10");
+        Integer id = approved(request(List.of(line(plain, 1, null))));
+        Integer late = approved(new TransferRequest(src, dst, LocalDate.now(), null, null,
+                List.of(line(plain, 1, null))));
+        clearInvocations(overdueSettings);
+
+        assertThat(transfers.ship(id, null).overdue()).isFalse();
+        transfers.ship(late, null);
+        verify(overdueSettings, never()).days();
+
+        jdbc.update("UPDATE stock_transfers SET expected_date = CURDATE() - INTERVAL 1 DAY WHERE id = ?", late);
+        assertThat(transfers.get(late).overdue()).isTrue();
+        assertThat(transfers.list(null, null, src, true, null, null, PageRequest.of(0, 50)).content())
+                .extracting(TransferView::id).contains(late).doesNotContain(id);
+        verify(overdueSettings, times(2)).days();
+        assertThat(daysReadInTransaction).isFalse();
     }
 
     // ------------------------------------------------------------------ đồng thời

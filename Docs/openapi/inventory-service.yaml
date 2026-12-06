@@ -784,7 +784,7 @@ paths:
                 shippingMethod: { type: string, enum: [INTERNAL, CARRIER] }
                 trackingNo: { type: string, maxLength: 100 }
                 shippingCost: { type: number, minimum: 0 }
-                expectedDate: { type: string, format: date, description: Ghi đè ngày dự kiến đến }
+                expectedDate: { type: string, format: date, description: 'Ghi đè ngày dự kiến đến; trước hôm nay hoặc năm ngoài 1000–9999 → 400' }
       responses:
         '200': { $ref: '#/components/responses/Transfer' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -832,8 +832,8 @@ paths:
       description: |
         | Loại | RESEND | LOSS | RETURN_TO_SOURCE |
         |---|---|---|---|
-        | MISSING | phần thiếu giao tới kho đích (cộng tồn đích) | ghi nhận mất (giảm "đang chuyển đến", serial → LOST) | phần thiếu về kho nguồn (cộng tồn nguồn) |
-        | DAMAGED | 400 (lập phiếu mới) | giữ hàng hỏng ở kho đích | chuyển hàng hỏng về kho nguồn |
+        | MISSING | phần thiếu giao tới kho đích (cộng tồn đích) | ghi nhận mất (giảm "đang chuyển đến", serial → LOST; nhật ký tồn kho đích ghi DAMAGED, qty_change âm) | phần thiếu về kho nguồn (cộng tồn nguồn) |
+        | DAMAGED | 400 (lập phiếu mới) | giữ hàng hỏng ở kho đích – vẫn tính trong tồn thực / qty_damaged, không trừ tồn | chuyển hàng hỏng về kho nguồn |
         | EXCESS | 400 | 400 | trả hàng thừa (không đổi tồn) |
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1415,7 +1415,7 @@ components:
       properties:
         fromWarehouseId: { type: integer }
         toWarehouseId: { type: integer, description: Khác fromWarehouseId }
-        expectedDate: { type: string, format: date }
+        expectedDate: { type: string, format: date, description: 'Trước hôm nay hoặc năm ngoài 1000–9999 → 400' }
         reason: { type: string, maxLength: 255 }
         note: { type: string, maxLength: 2000 }
         items:
