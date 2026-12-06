@@ -15,6 +15,14 @@ spring:
     redis:   # IdempotencyService (common-lib) lưu Idempotency-Key của API nội bộ
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+  cloud:
+    openfeign:
+      client:
+        config:
+          # Đọc TRANSFER_OVERDUE_DAYS khi xem phiếu chuyển: identity chậm thì dùng giá trị cũ, không treo request.
+          inventorySettingsClient:
+            connect-timeout: 2000
+            read-timeout: 3000
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
@@ -47,3 +55,13 @@ microinvent:
   clients:
     # Để trống = tìm qua Eureka (lb://catalog-service); đặt URL khi chạy không có Eureka.
     catalog-url: ${CATALOG_URL:}
+    identity-url: ${IDENTITY_URL:}
+  outbox:
+    # transfer.* ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true
+  transfer:
+    # Phiếu chuyển có giá trị (giá vốn) dưới ngưỡng thì bỏ qua duyệt; 0 = luôn phải duyệt.
+    # Khớp TRANSFER_APPROVAL_THRESHOLD / TRANSFER_OVERDUE_DAYS của system_settings (identity-service).
+    approval-threshold: ${TRANSFER_APPROVAL_THRESHOLD:0}
+    # Chỉ dùng khi chưa đọc được TRANSFER_OVERDUE_DAYS từ identity-service (TransferOverdueSettings).
+    overdue-days: ${TRANSFER_OVERDUE_DAYS:3}
