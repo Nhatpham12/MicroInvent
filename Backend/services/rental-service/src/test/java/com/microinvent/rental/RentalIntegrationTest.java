@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -73,6 +75,7 @@ class RentalIntegrationTest {
         r.add("microinvent.internal.api-key", () -> "test-internal-key");
         r.add("eureka.client.enabled", () -> "false");
         r.add("microinvent.outbox.initial-delay", () -> "1h");
+        r.add("microinvent.rental.max-backdate-days", () -> "60");
     }
 
     static final LocalDate TODAY = LocalDate.of(2026, 12, 10);
@@ -139,11 +142,12 @@ class RentalIntegrationTest {
         assertThat(r.customerSnapshot()).containsEntry("name", "Công ty A");
 
         ArgumentCaptor<InventoryClient.ReserveRequest> reserve = ArgumentCaptor.forClass(InventoryClient.ReserveRequest.class);
-        verify(inventory).reserve(eq("RENTAL:" + r.id() + ":reserve"), reserve.capture());
+        // khóa cố định: phiếu + thời điểm tạo phiếu + thao tác
+        verify(inventory).reserve(matches("RENTAL:" + r.id() + ":\\d+:reserve"), reserve.capture());
         assertThat(reserve.getValue().refType()).isEqualTo("RENTAL");
         assertThat(reserve.getValue().lines()).extracting(InventoryClient.ReserveLine::serials)
                 .containsExactly(null, List.of("SN-1", "SN-2"));
-        verify(inventory).commit(eq("RENTAL:" + r.id() + ":commit"),
+        verify(inventory).commit(matches("RENTAL:" + r.id() + ":\\d+:commit"),
                 eq(new InventoryClient.CommitRequest("RENTAL", r.id(), 7, "RENT")));
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ?", String.class, r.id()))
                 .containsExactly("rental.created");
@@ -173,6 +177,43 @@ class RentalIntegrationTest {
         when(inventory.commit(anyString(), any())).thenThrow(new BusinessException(ErrorCode.CONFLICT, "Kho khóa"));
         assertCode(() -> rentals.create(rent(TODAY, TODAY.plusDays(2), null, line(PLAIN, 1, null, null))),
                 ErrorCode.CONFLICT);
+        verify(inventory).release(matches("RENTAL:\\d+:\\d+:release"), any());
+        verify(inventory, never()).returnIn(anyString(), any());
+    }
+
+    @Test
+    void failureAfterStockCommittedReturnsStockToOrigin() {
+        // giá vốn vượt DECIMAL(18,2): lỗi lúc ghi DB sau khi inventory đã trừ tồn → phiếu không lưu, hàng nhận lại
+        when(inventory.commit(anyString(), any())).thenReturn(JSON.createObjectNode().set("data",
+                JSON.createObjectNode().set("unitCosts", JSON.createArrayNode()
+                        .add(JSON.createObjectNode().put("productId", PLAIN).put("unitCost", new BigDecimal("1e20"))))));
+        long before = contracts.count();
+        assertThatThrownBy(() -> rentals.create(rent(TODAY, TODAY.plusDays(2), null, line(PLAIN, 2, null, null))));
+        assertThat(contracts.count()).isEqualTo(before);
+        ArgumentCaptor<InventoryClient.ReturnInRequest> in = ArgumentCaptor.forClass(InventoryClient.ReturnInRequest.class);
+        verify(inventory).returnIn(matches("RENTAL:\\d+:\\d+:compensate"), in.capture());
+        assertThat(in.getValue().refType()).isEqualTo("RENTAL_RETURN");
+        assertThat(in.getValue().warehouseId()).isEqualTo(1);
+        assertThat(in.getValue().sourceRefId()).isEqualTo(in.getValue().refId());
+        assertThat(in.getValue().lines()).singleElement().extracting(InventoryClient.ReturnLine::qty).isEqualTo(2);
+        verify(inventory, never()).release(anyString(), any());
+    }
+
+    @Test
+    void inventoryTimeoutWaitsForRealResultWithSameKey() {
+        // lần 1 hết thời gian chờ, lần 2 lần trước còn chạy, lần 3 có kết quả → phiếu lập được, cùng 1 khóa
+        when(inventory.reserve(anyString(), any())).thenThrow(new RuntimeException("Read timed out"))
+                .thenThrow(new BusinessException(ErrorCode.DUPLICATE_REQUEST)).thenReturn(ok());
+        RentalResponse r = rentals.create(rent(TODAY, TODAY.plusDays(2), null, line(PLAIN, 1, null, null)));
+        assertThat(r.status()).isEqualTo(RentalContract.Status.ACTIVE);
+        verify(inventory, times(3)).reserve(matches("RENTAL:" + r.id() + ":\\d+:reserve"), any());
+        verify(inventory, never()).release(anyString(), any());
+
+        // inventory trả lỗi nghiệp vụ khi gọi lại → báo đúng lỗi đó, nhả hàng giữ
+        when(inventory.reserve(anyString(), any())).thenThrow(new RuntimeException("Read timed out"))
+                .thenThrow(new BusinessException(ErrorCode.STOCK_NOT_ENOUGH));
+        assertCode(() -> rentals.create(rent(TODAY, TODAY.plusDays(2), null, line(PLAIN, 1, null, null))),
+                ErrorCode.STOCK_NOT_ENOUGH);
         verify(inventory).release(anyString(), any());
     }
 
@@ -185,14 +226,16 @@ class RentalIntegrationTest {
         Long serialItem = r.items().get(1).id();
 
         // lần 1: trả đúng hạn (18/11) tại kho 2, 1 cái thường + 1 serial
-        r = rentals.returnItems(r.id(), new RentalReturnRequest(2, LocalDate.of(2026, 11, 18), null, List.of(
+        r = rentals.returnItems(r.id(), new RentalReturnRequest(2, LocalDate.of(2026, 11, 18), "Nhập bù phiếu giấy", List.of(
                 new RentalReturnRequest.ReturnLine(plainItem, 1, null, null),
                 new RentalReturnRequest.ReturnLine(serialItem, 1, List.of("SN-A"), RentalReturnItem.Condition.DAMAGED))));
         assertThat(r.status()).isEqualTo(RentalContract.Status.PARTIAL_RETURNED);
         assertThat(r.penaltyAmount()).isEqualByComparingTo("0");
         Integer firstReturn = r.returns().get(0).id();
         ArgumentCaptor<InventoryClient.ReturnInRequest> in = ArgumentCaptor.forClass(InventoryClient.ReturnInRequest.class);
-        verify(inventory).returnIn(eq("RENTAL_RETURN:" + firstReturn), in.capture());
+        // khóa cố định: phiếu + thời điểm tạo + lượt trả thứ 1 + nội dung
+        verify(inventory).returnIn(matches("RENTAL_RETURN:" + r.id() + ":\\d+:1:[0-9a-f]+"), in.capture());
+        assertThat(in.getValue().refId()).isEqualTo(firstReturn);
         assertThat(in.getValue().warehouseId()).isEqualTo(2);
         assertThat(in.getValue().originWarehouseId()).isEqualTo(1);
         assertThat(in.getValue().sourceRefId()).isEqualTo(r.id());
@@ -217,12 +260,43 @@ class RentalIntegrationTest {
         assertThat(r.depositDeducted()).isEqualByComparingTo("500000");
         assertThat(r.depositRemaining()).isEqualByComparingTo("0");
         assertThat(r.items().get(1).returnedSerials()).containsExactly("SN-A", "SN-B");
-        assertThat(r.returns()).extracting(RentalResponse.RentalReturnView::code).allMatch(c -> c.startsWith("PTH-"));
+        assertThat(r.returns()).extracting(RentalResponse.RentalReturnView::code).allMatch(c -> c.matches("PTH-2026-\\d{4}"));
+        // (3 × 50.000 + 2 × 200.000) × 19 ngày, chốt theo từng lượt trả
+        assertThat(r.totalRent()).isEqualByComparingTo("10450000");
 
         assertCode(() -> rentals.returnItems(id, new RentalReturnRequest(1, null, null,
                 List.of(new RentalReturnRequest.ReturnLine(plainItem, 1, null, null)))), ErrorCode.CONFLICT);
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
                 String.class, id)).containsExactly("rental.created", "rental.returned", "rental.returned");
+
+        // payload cho report-service (Docs/api/report-events.md): tiền thuê theo SL trả × giá/ngày × 19 ngày thuê,
+        // phạt của từng lượt (không cộng dồn), kho xuất, người lập phiếu
+        List<com.fasterxml.jackson.databind.JsonNode> events = jdbc.queryForList("""
+                SELECT payload FROM outbox_events WHERE aggregate_id = ? AND event_type = 'rental.returned' ORDER BY id
+                """, String.class, id).stream().map(RentalIntegrationTest::json).toList();
+        com.fasterxml.jackson.databind.JsonNode first = events.get(0);
+        assertThat(first.path("returnId").asInt()).isEqualTo(firstReturn);
+        assertThat(first.path("warehouseId").asInt()).isEqualTo(1);
+        assertThat(first.path("returnDate").asText()).isEqualTo("2026-11-18");
+        assertThat(first.path("salesUserId").asInt()).isEqualTo(7);
+        assertThat(first.path("penaltyAmount").decimalValue()).isEqualByComparingTo("0");
+        assertThat(first.path("lines")).extracting(l -> l.path("productId").asInt(), l -> l.path("qty").asInt(),
+                l -> l.path("rentAmount").decimalValue().stripTrailingZeros().toPlainString())
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(PLAIN, 1, "950000"),
+                        org.assertj.core.groups.Tuple.tuple(SERIAL, 1, "3800000"));
+        com.fasterxml.jackson.databind.JsonNode second = events.get(1);
+        assertThat(second.path("penaltyAmount").decimalValue()).isEqualByComparingTo("6000000");
+        assertThat(second.path("contractPenaltyAmount").decimalValue()).isEqualByComparingTo("6000000");
+        assertThat(second.path("lines")).extracting(l -> l.path("rentAmount").decimalValue()
+                .stripTrailingZeros().toPlainString()).containsExactly("1900000", "3800000");
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode json(String s) {
+        try {
+            return JSON.readTree(s);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     @Test
@@ -246,10 +320,50 @@ class RentalIntegrationTest {
     }
 
     @Test
+    void extendAfterPartialReturnOnlyRecomputesRemaining() {
+        // thuê 3 cái từ 01/12, hạn 05/12 (4 ngày); 08/12 trả 1 cái → chốt 1 × 50.000 × 4
+        RentalResponse r = rentals.create(rent(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), null,
+                line(PLAIN, 3, null, null)));
+        Long item = r.items().get(0).id();
+        r = rentals.returnItems(r.id(), new RentalReturnRequest(1, LocalDate.of(2026, 12, 8), "Trả hôm 08/12",
+                List.of(new RentalReturnRequest.ReturnLine(item, 1, null, null))));
+        assertThat(r.totalRent()).isEqualByComparingTo("600000");
+        Integer id = r.id();
+        // hạn mới trước ngày đã trả → 400
+        assertCode(() -> rentals.update(id, new RentalUpdateRequest(LocalDate.of(2026, 12, 7), null, null)),
+                ErrorCode.VALIDATION_ERROR);
+        // gia hạn tới 21/12 (20 ngày): 2 cái còn lại × 50.000 × 20 + 200.000 đã chốt
+        r = rentals.update(id, new RentalUpdateRequest(LocalDate.of(2026, 12, 21), null, null));
+        assertThat(r.totalRent()).isEqualByComparingTo("2200000");
+    }
+
+    @Test
+    void backdatedReturnNeedsManagerNoteAndLimit() {
+        RentalResponse r = rentals.create(rent(LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 5), null,
+                line(PLAIN, 2, null, null)));
+        Integer id = r.id();
+        List<RentalReturnRequest.ReturnLine> one = List.of(new RentalReturnRequest.ReturnLine(r.items().get(0).id(), 1, null, null));
+        // thủ kho ghi lùi ngày → 403 (giảm tiền phạt quá hạn)
+        UserContextHolder.set(new UserContext(9L, "kho", Set.of("STOREKEEPER"), Set.of(), true, null));
+        assertCode(() -> rentals.returnItems(id, new RentalReturnRequest(1, TODAY.minusDays(1), "x", one)),
+                ErrorCode.FORBIDDEN);
+        UserContextHolder.set(MANAGER);
+        // thiếu lý do → 400; lùi quá 60 ngày → 400
+        assertCode(() -> rentals.returnItems(id, new RentalReturnRequest(1, TODAY.minusDays(1), " ", one)),
+                ErrorCode.VALIDATION_ERROR);
+        assertCode(() -> rentals.returnItems(id, new RentalReturnRequest(1, TODAY.minusDays(61), "Phiếu giấy", one)),
+                ErrorCode.VALIDATION_ERROR);
+        verify(inventory, never()).returnIn(anyString(), any());
+        r = rentals.returnItems(id, new RentalReturnRequest(1, TODAY.minusDays(60), "Phiếu giấy", one));
+        assertThat(r.returns()).hasSize(1);
+    }
+
+    @Test
     void cancelReturnsEverythingToOriginOnlyBeforeAnyReturn() {
         RentalResponse r = rentals.create(rent(TODAY, TODAY.plusDays(2), null, line(PLAIN, 2, null, null)));
         r = rentals.cancel(r.id());
         assertThat(r.status()).isEqualTo(RentalContract.Status.CANCELLED);
+        assertThat(r.totalRent()).isEqualByComparingTo("0");
         ArgumentCaptor<InventoryClient.ReturnInRequest> in = ArgumentCaptor.forClass(InventoryClient.ReturnInRequest.class);
         verify(inventory).returnIn(anyString(), in.capture());
         assertThat(in.getValue().warehouseId()).isEqualTo(1);
@@ -260,6 +374,10 @@ class RentalIntegrationTest {
                 SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.status')) FROM outbox_events
                  WHERE aggregate_id = ? AND event_type = 'rental.returned'
                 """, String.class, id)).isEqualTo("CANCELLED");
+        // hủy phiếu không có doanh thu thuê
+        assertThat(json(jdbc.queryForObject("SELECT payload FROM outbox_events WHERE aggregate_id = ? "
+                + "AND event_type = 'rental.returned'", String.class, id)).path("lines").get(0).path("rentAmount")
+                .decimalValue()).isEqualByComparingTo("0");
         assertCode(() -> rentals.cancel(id), ErrorCode.CONFLICT);
         assertCode(() -> rentals.update(id, new RentalUpdateRequest(TODAY.plusDays(9), null, null)), ErrorCode.CONFLICT);
 

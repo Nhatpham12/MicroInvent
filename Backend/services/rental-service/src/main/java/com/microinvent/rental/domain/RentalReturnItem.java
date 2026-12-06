@@ -11,6 +11,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
@@ -38,6 +39,10 @@ public class RentalReturnItem {
 
     @Column(nullable = false)
     private int qty;
+
+    /** Tiền thuê của SL trả lượt này, chốt lúc trả (hủy phiếu = 0). */
+    @Column(name = "rent_amount", nullable = false, precision = 18, scale = 2)
+    private BigDecimal rentAmount = BigDecimal.ZERO;
 
     @JdbcTypeCode(SqlTypes.JSON)
     private List<String> serials;

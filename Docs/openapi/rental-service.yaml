@@ -527,6 +527,7 @@ components:
         returnDate:
           type: string
           format: date
+          description: "Mặc định hôm nay. Ngày trước hôm nay (nhập bù chứng từ): chỉ MANAGER (403), bắt buộc note, lùi tối đa RENT_MAX_BACKDATE_DAYS (7) ngày (400)."
         note:
           type: string
           maxLength: 2000

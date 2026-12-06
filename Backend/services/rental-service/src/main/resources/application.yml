@@ -51,3 +51,5 @@ microinvent:
     penalty-grace-days: ${RENT_PENALTY_GRACE_DAYS:10}
     # Cảnh báo sắp hết hạn: còn <= số ngày này.
     due-soon-days: ${RENT_DUE_SOON_DAYS:7}
+    # Ghi nhận trả hàng lùi ngày (returnDate < hôm nay): chỉ MANAGER, bắt buộc ghi chú, lùi tối đa số ngày này.
+    max-backdate-days: ${RENT_MAX_BACKDATE_DAYS:7}

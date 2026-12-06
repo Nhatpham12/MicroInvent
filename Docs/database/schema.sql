@@ -526,6 +526,7 @@ CREATE TABLE rental_return_items (
   rental_item_id  BIGINT NOT NULL,
   qty             INT NOT NULL CHECK (qty > 0),
   serials         JSON NULL,
+  rent_amount     DECIMAL(18,2) NOT NULL DEFAULT 0,     -- tiền thuê của SL trả lượt này, chốt lúc trả (hủy = 0)
   item_condition  ENUM('GOOD','DAMAGED') NOT NULL DEFAULT 'GOOD',
   FOREIGN KEY (return_id) REFERENCES rental_returns(id),
   FOREIGN KEY (rental_item_id) REFERENCES rental_items(id)

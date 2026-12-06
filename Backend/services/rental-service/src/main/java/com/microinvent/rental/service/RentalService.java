@@ -31,19 +31,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
  * Cho thuê / cho mượn (SRS 3.5, 8.5#7). Tồn kho đi qua API nội bộ của inventory-service kèm Idempotency-Key:
  * <ul>
- * <li>Lập phiếu: giữ hàng (reserve, refType RENTAL) rồi trừ tồn ngay (commit RENT / LOAN → qty_rented_loaned); commit
- * lỗi thì nhả hàng giữ.</li>
+ * <li>Lập phiếu: giữ hàng (reserve, refType RENTAL) rồi trừ tồn ngay (commit RENT / LOAN → qty_rented_loaned); phiếu
+ * không lưu được sau đó thì hoàn tồn (chưa trừ → nhả hàng giữ, đã trừ → nhận lại về kho xuất).</li>
  * <li>Trả hàng: một phần hoặc toàn bộ, tại kho bất kỳ (return-in, refType RENTAL_RETURN); quá hạn từ
  * {@code penalty-grace-days} (10) ngày trở lên thì phạt = số ngày quá hạn × giá thuê/ngày × số lượng trả, trừ vào cọc
  * còn lại.</li>
@@ -57,6 +63,10 @@ public class RentalService {
     static final String REF_TYPE = "RENTAL";
     static final String RETURN_REF_TYPE = "RENTAL_RETURN";
     static final String RETURN_PREFIX = "PTH";
+    static final int IN_FLIGHT_POLLS = 20;
+    static final long IN_FLIGHT_POLL_MS = 500;
+
+    private static final Logger log = LoggerFactory.getLogger(RentalService.class);
 
     private final RentalContractRepository contracts;
     private final RentalReturnRepository returns;
@@ -66,11 +76,13 @@ public class RentalService {
     private final Clock clock;
     private final int penaltyGraceDays;
     private final int dueSoonDays;
+    private final int maxBackdateDays;
 
     public RentalService(RentalContractRepository contracts, RentalReturnRepository returns,
             InventoryClient inventory, CatalogClient catalog, OutboxWriter outbox, Clock clock,
             @Value("${microinvent.rental.penalty-grace-days:10}") int penaltyGraceDays,
-            @Value("${microinvent.rental.due-soon-days:7}") int dueSoonDays) {
+            @Value("${microinvent.rental.due-soon-days:7}") int dueSoonDays,
+            @Value("${microinvent.rental.max-backdate-days:7}") int maxBackdateDays) {
         this.contracts = contracts;
         this.returns = returns;
         this.inventory = inventory;
@@ -79,6 +91,7 @@ public class RentalService {
         this.clock = clock;
         this.penaltyGraceDays = penaltyGraceDays;
         this.dueSoonDays = dueSoonDays;
+        this.maxBackdateDays = maxBackdateDays;
     }
 
     // ------------------------------------------------------------------ tra cứu
@@ -145,7 +158,7 @@ public class RentalService {
 
         RentalContract c = new RentalContract();
         c.setRentalType(req.rentalType());
-        c.setCode(nextCode(req.rentalType() == RentalContract.Type.RENT ? "PCT" : "PCM", today.getYear()));
+        c.setCode(tempCode()); // số thật lấy sau khi trừ tồn: dòng doc_sequences không bị khóa trong lúc gọi inventory
         c.setWarehouseId(req.warehouseId());
         c.setCustomerId(req.customerId());
         c.setCustomerSnapshot(loadCustomer(req.customerId()));
@@ -171,29 +184,61 @@ public class RentalService {
         contracts.saveAndFlush(c); // cần id phiếu làm refId khi giữ hàng
 
         Integer id = c.getId();
-        downstream(() -> inventory.reserve(key(id, "reserve"), new InventoryClient.ReserveRequest(c.getWarehouseId(),
-                REF_TYPE, id, currentUserId(), c.getCustomerId(), null, c.getItems().stream()
+        String key = contractKey(c);
+        AtomicBoolean committed = new AtomicBoolean();
+        undoStockOnRollback(c, key, committed);
+        InventoryClient.ReserveRequest reserve = new InventoryClient.ReserveRequest(c.getWarehouseId(), REF_TYPE, id,
+                currentUserId(), c.getCustomerId(), null, c.getItems().stream()
                         .map(i -> new InventoryClient.ReserveLine(i.getProductId(), i.getQty(), i.getSerials()))
-                        .toList())));
-        JsonNode committed;
-        try {
-            committed = downstream(() -> inventory.commit(key(id, "commit"),
-                    new InventoryClient.CommitRequest(REF_TYPE, id, currentUserId(), c.getRentalType().name())));
-        } catch (BusinessException ex) {
-            try {
-                downstream(() -> inventory.release(key(id, "release"), new InventoryClient.ReleaseRequest(REF_TYPE, id)));
-            } catch (BusinessException ignored) {
-                // nhả lỗi: hold vẫn còn, thủ kho nhả tay ở màn giữ hàng; ưu tiên báo lỗi commit
-            }
-            throw ex;
-        }
+                        .toList());
+        inventoryCall(() -> inventory.reserve(key + ":reserve", reserve));
+        InventoryClient.CommitRequest commit = new InventoryClient.CommitRequest(REF_TYPE, id, currentUserId(),
+                c.getRentalType().name());
+        JsonNode result = inventoryCall(() -> inventory.commit(key + ":commit", commit));
+        committed.set(true);
         Map<Integer, BigDecimal> unitCost = new HashMap<>();
-        for (JsonNode u : committed.path("data").path("unitCosts")) {
+        for (JsonNode u : result.path("data").path("unitCosts")) {
             unitCost.put(u.path("productId").asInt(), u.path("unitCost").decimalValue());
         }
         c.getItems().forEach(i -> i.setUnitCost(unitCost.get(i.getProductId())));
+        c.setCode(nextCode(req.rentalType() == RentalContract.Type.RENT ? "PCT" : "PCM", today.getYear()));
         outbox.append(EventTypes.RENTAL_CREATED, REF_TYPE, id, createdPayload(c));
         return RentalResponse.of(c, today, true);
+    }
+
+    /**
+     * Phiếu mới không lưu được sau khi đã gọi inventory (commit DB lỗi, lấy số phiếu lỗi…) → hoàn lại tồn theo id phiếu:
+     * đã trừ tồn thì nhận lại toàn bộ hàng về kho xuất (return-in, khóa cố định), chưa trừ thì nhả hàng giữ. Không thì
+     * hàng nằm ở "đang cho thuê" / bị giữ mãi cho một phiếu không tồn tại.
+     */
+    private void undoStockOnRollback(RentalContract c, String key, AtomicBoolean committed) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        Integer id = c.getId();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) {
+                    return;
+                }
+                try {
+                    if (committed.get()) {
+                        // refId = id phiếu thuê (không có phiếu trả nào cho lần hoàn này)
+                        inventory.returnIn(key + ":compensate", new InventoryClient.ReturnInRequest(RETURN_REF_TYPE,
+                                c.getWarehouseId(), c.getWarehouseId(), id, id, currentUserId(), c.getItems().stream()
+                                        .map(i -> new InventoryClient.ReturnLine(i.getProductId(), i.getQty(),
+                                                i.getSerials(), RentalReturnItem.Condition.GOOD.name(), i.getUnitCost()))
+                                        .toList()));
+                    } else {
+                        inventory.release(key + ":release", new InventoryClient.ReleaseRequest(REF_TYPE, id));
+                    }
+                } catch (RuntimeException ex) {
+                    log.error("Phiếu thuê {} không lưu được, hoàn tồn ở inventory lỗi ({}): {}", id,
+                            committed.get() ? "nhận lại hàng" : "nhả hàng giữ", ex.toString());
+                }
+            }
+        });
     }
 
     /** RENT: giá thuê/ngày phải có (nhập hoặc mặc định của sản phẩm); LOAN: không nhận giá thuê; quy tắc serial. */
@@ -228,7 +273,10 @@ public class RentalService {
 
     // ------------------------------------------------------------------ sửa / gia hạn
 
-    /** Gia hạn / đổi hạn trả, tiền cọc, ghi chú khi phiếu còn mở; tiền thuê tính lại theo hạn mới. */
+    /**
+     * Gia hạn / đổi hạn trả, tiền cọc, ghi chú khi phiếu còn mở; tiền thuê tính lại theo hạn mới cho phần chưa trả
+     * (phần đã trả giữ tiền thuê đã chốt lúc trả).
+     */
     public RentalResponse update(Integer id, RentalUpdateRequest req) {
         RentalContract c = lock(id);
         checkAccess(c.getWarehouseId());
@@ -237,6 +285,11 @@ public class RentalService {
             if (!req.dueDate().isAfter(c.getStartDate())) {
                 throw invalid("dueDate", "Hạn trả phải sau ngày bắt đầu");
             }
+            c.getReturns().stream().map(RentalReturn::getReturnDate).max(LocalDate::compareTo).ifPresent(last -> {
+                if (req.dueDate().isBefore(last)) {
+                    throw invalid("dueDate", "Hạn trả không được trước ngày đã trả hàng gần nhất (" + last + ")");
+                }
+            });
             c.setDueDate(req.dueDate());
             recalcRent(c);
         }
@@ -265,6 +318,9 @@ public class RentalService {
         if (date.isAfter(today) || date.isBefore(c.getStartDate())) {
             throw invalid("returnDate", "Ngày trả phải trong khoảng từ ngày bắt đầu thuê đến hôm nay");
         }
+        if (date.isBefore(today)) {
+            checkBackdate(date, today, req.note());
+        }
         Map<Long, RentalItem> itemById = c.getItems().stream()
                 .collect(Collectors.toMap(RentalItem::getId, i -> i));
         Set<Long> seen = new HashSet<>();
@@ -280,6 +336,22 @@ public class RentalService {
         }
         doReturn(c, req.returnWarehouseId(), date, trimToNull(req.note()), req.items(), false);
         return RentalResponse.of(c, today, true);
+    }
+
+    /**
+     * Ghi trả lùi ngày làm giảm / mất tiền phạt quá hạn → chỉ MANAGER (403), lùi tối đa {@code max-backdate-days} ngày,
+     * bắt buộc ghi lý do.
+     */
+    private void checkBackdate(LocalDate date, LocalDate today, String note) {
+        if (!UserContextHolder.get().hasRole("MANAGER")) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ quản lý được ghi nhận trả hàng với ngày trước hôm nay");
+        }
+        if (ChronoUnit.DAYS.between(date, today) > maxBackdateDays) {
+            throw invalid("returnDate", "Chỉ được ghi lùi ngày trả tối đa " + maxBackdateDays + " ngày");
+        }
+        if (!StringUtils.hasText(note)) {
+            throw invalid("note", "Ghi trả lùi ngày cần ghi chú lý do");
+        }
     }
 
     private static void checkReturnLine(RentalItem i, RentalReturnRequest.ReturnLine l) {
@@ -306,8 +378,9 @@ public class RentalService {
     }
 
     /**
-     * Ghi phiếu trả (PTH-), gọi inventory nhận lại hàng, cập nhật số đã trả + trạng thái. {@code cancelling = true}
-     * khi hủy phiếu: không phạt, trạng thái CANCELLED.
+     * Ghi phiếu trả (PTH-), cập nhật số đã trả + trạng thái + tiền thuê, rồi mới gọi inventory nhận lại hàng (bước
+     * cuối: lỗi ghi DB không còn xảy ra sau khi tồn đã đổi). {@code cancelling = true} khi hủy phiếu: không phạt, tiền
+     * thuê 0, trạng thái CANCELLED.
      */
     private RentalReturn doReturn(RentalContract c, Integer warehouseId, LocalDate date, String note,
             List<RentalReturnRequest.ReturnLine> lines, boolean cancelling) {
@@ -324,10 +397,12 @@ public class RentalService {
         checkAmount("returnDate", "Tổng tiền phạt", c.getPenaltyAmount().add(penalty));
         BigDecimal depositLeft = c.getDepositAmount().subtract(c.getDepositDeducted());
         BigDecimal deducted = penalty.min(depositLeft.max(BigDecimal.ZERO));
+        long days = ChronoUnit.DAYS.between(c.getStartDate(), c.getDueDate());
+        int seq = c.getReturns().size() + 1;
 
         RentalReturn r = new RentalReturn();
         r.setContract(c);
-        r.setCode(nextCode(RETURN_PREFIX, today().getYear()));
+        r.setCode(tempCode()); // số thật lấy sau khi gọi inventory
         r.setReturnWarehouseId(warehouseId);
         r.setReturnDate(date);
         r.setOverdueDays(overdueDays);
@@ -336,10 +411,13 @@ public class RentalService {
         r.setNote(note);
         r.setReceivedBy(currentUserId());
         for (RentalReturnRequest.ReturnLine l : lines) {
+            RentalItem i = itemById.get(l.rentalItemId());
             RentalReturnItem ri = new RentalReturnItem();
             ri.setRentalReturn(r);
             ri.setRentalItemId(l.rentalItemId());
             ri.setQty(l.qty());
+            ri.setRentAmount(cancelling ? BigDecimal.ZERO
+                    : i.getDailyRate().multiply(BigDecimal.valueOf((long) l.qty() * days)));
             ri.setSerials(l.serials() == null || l.serials().isEmpty() ? null
                     : l.serials().stream().map(String::trim).toList());
             ri.setItemCondition(l.condition() != null ? l.condition() : RentalReturnItem.Condition.GOOD);
@@ -348,16 +426,6 @@ public class RentalService {
         // persist trực tiếp: save(contract) là merge – phiếu trả mới sẽ thành bản sao, r không có id
         returns.saveAndFlush(r); // cần id phiếu trả làm refId cho inventory
         c.getReturns().add(r);
-
-        Integer returnId = r.getId();
-        List<InventoryClient.ReturnLine> stockLines = r.getItems().stream().map(ri -> {
-            RentalItem i = itemById.get(ri.getRentalItemId());
-            return new InventoryClient.ReturnLine(i.getProductId(), ri.getQty(), ri.getSerials(),
-                    ri.getItemCondition().name(), i.getUnitCost());
-        }).toList();
-        downstream(() -> inventory.returnIn(RETURN_REF_TYPE + ":" + returnId,
-                new InventoryClient.ReturnInRequest(RETURN_REF_TYPE, warehouseId, c.getWarehouseId(), c.getId(),
-                        returnId, currentUserId(), stockLines)));
 
         for (RentalReturnItem ri : r.getItems()) {
             RentalItem i = itemById.get(ri.getRentalItemId());
@@ -374,6 +442,24 @@ public class RentalService {
         boolean all = c.getItems().stream().allMatch(i -> i.remaining() == 0);
         c.setStatus(cancelling ? RentalContract.Status.CANCELLED
                 : all ? RentalContract.Status.RETURNED : RentalContract.Status.PARTIAL_RETURNED);
+        recalcRent(c);
+        contracts.flush(); // lỗi ràng buộc DB (nếu có) báo ở đây, trước khi tồn kho đổi
+
+        Integer returnId = r.getId();
+        List<InventoryClient.ReturnLine> stockLines = r.getItems().stream().map(ri -> {
+            RentalItem i = itemById.get(ri.getRentalItemId());
+            return new InventoryClient.ReturnLine(i.getProductId(), ri.getQty(), ri.getSerials(),
+                    ri.getItemCondition().name(), i.getUnitCost());
+        }).toList();
+        // Khóa cố định theo phiếu + lượt trả thứ mấy + nội dung: bấm lại sau khi lần trước lỗi lúc commit DB (inventory
+        // đã nhận hàng) thì không nhận lần 2; nội dung khác thì là lượt trả khác.
+        String key = RETURN_REF_TYPE + ":" + c.getId() + epoch(c) + ":" + seq + ":"
+                + Integer.toHexString((warehouseId + ":" + stockLines).hashCode());
+        InventoryClient.ReturnInRequest request = new InventoryClient.ReturnInRequest(RETURN_REF_TYPE, warehouseId,
+                c.getWarehouseId(), c.getId(), returnId, currentUserId(), stockLines);
+        inventoryCall(() -> inventory.returnIn(key, request));
+
+        r.setCode(nextCode(RETURN_PREFIX, today().getYear()));
         outbox.append(EventTypes.RENTAL_RETURNED, REF_TYPE, c.getId(), returnedPayload(c, r));
         return r;
     }
@@ -456,19 +542,31 @@ public class RentalService {
         return p;
     }
 
-    private Map<String, Object> returnedPayload(RentalContract c, RentalReturn r) {
+    /**
+     * Payload theo Docs/api/report-events.md (report-service ghi doanh thu RENT): penaltyAmount = phạt của lượt trả
+     * này (phạt cộng dồn của phiếu ở contractPenaltyAmount); rentAmount = tiền thuê của SL trả lượt này, chốt lúc trả
+     * (rental_return_items.rent_amount); hủy phiếu thì 0 – không có doanh thu.
+     */
+    static Map<String, Object> returnedPayload(RentalContract c, RentalReturn r) {
         Map<String, Object> p = basePayload(c);
+        p.put("contractPenaltyAmount", c.getPenaltyAmount());
+        p.put("penaltyAmount", r.getPenaltyAmount());
+        p.put("salesUserId", c.getCreatedBy());
         p.put("returnId", r.getId());
         p.put("returnCode", r.getCode());
         p.put("returnWarehouseId", r.getReturnWarehouseId());
         p.put("returnDate", r.getReturnDate().toString());
         p.put("overdueDays", r.getOverdueDays());
-        p.put("returnPenalty", r.getPenaltyAmount());
         p.put("returnDepositDeducted", r.getDepositDeducted());
+        Map<Long, RentalItem> itemById = c.getItems().stream()
+                .collect(Collectors.toMap(RentalItem::getId, i -> i));
         p.put("lines", r.getItems().stream().map(ri -> {
+            RentalItem i = itemById.get(ri.getRentalItemId());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("rentalItemId", ri.getRentalItemId());
+            m.put("productId", i.getProductId());
             m.put("qty", ri.getQty());
+            m.put("rentAmount", ri.getRentAmount());
             m.put("serials", ri.getSerials());
             m.put("condition", ri.getItemCondition().name());
             return m;
@@ -495,12 +593,17 @@ public class RentalService {
 
     // ------------------------------------------------------------------ tiện ích
 
-    /** Tiền thuê = Σ số lượng × giá thuê/ngày × số ngày (từ ngày bắt đầu tới hạn trả). */
+    /**
+     * Tiền thuê = Σ tiền thuê đã chốt ở các lượt trả + SL chưa trả × giá thuê/ngày × số ngày (từ ngày bắt đầu tới hạn
+     * trả hiện tại). Gia hạn sau khi trả một phần chỉ đổi phần chưa trả; hủy phiếu → 0.
+     */
     static void recalcRent(RentalContract c) {
         long days = ChronoUnit.DAYS.between(c.getStartDate(), c.getDueDate());
+        BigDecimal returned = c.getReturns().stream().flatMap(r -> r.getItems().stream())
+                .map(RentalReturnItem::getRentAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal total = c.getItems().stream()
-                .map(i -> i.getDailyRate().multiply(BigDecimal.valueOf(i.getQty() * days)))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .map(i -> i.getDailyRate().multiply(BigDecimal.valueOf((long) i.remaining() * days)))
+                .reduce(returned, BigDecimal::add);
         checkAmount("dueDate", "Tổng tiền thuê", total);
         c.setTotalRent(total);
     }
@@ -532,9 +635,54 @@ public class RentalService {
         return "%s-%d-%04d".formatted(prefix, year, contracts.currentSequence(prefix, year));
     }
 
-    /** Mỗi lần gọi khóa riêng theo phiếu + thao tác (phiếu mới tạo nên không lặp). */
-    private static String key(Integer id, String action) {
-        return REF_TYPE + ":" + id + ":" + action;
+    /**
+     * Khóa cố định của phiếu khi gọi inventory. Kèm thời điểm tạo phiếu: DB rental tạo lại / khôi phục thì id phiếu lặp
+     * lại, khóa chỉ theo id sẽ trùng khóa cũ còn trong Redis → inventory trả kết quả cũ, không trừ tồn.
+     */
+    static String contractKey(RentalContract c) {
+        return REF_TYPE + ":" + c.getId() + epoch(c);
+    }
+
+    private static String epoch(RentalContract c) {
+        return c.getCreatedAt() == null ? "" : ":" + c.getCreatedAt().toEpochSecond(java.time.ZoneOffset.UTC);
+    }
+
+    /** Mã tạm (≤ 30 ký tự, duy nhất) để lưu phiếu lấy id trước khi gọi inventory; thay bằng số thật sau đó. */
+    private static String tempCode() {
+        return "TMP" + UUID.randomUUID().toString().replace("-", "").substring(0, 27);
+    }
+
+    /**
+     * Gọi inventory (có Idempotency-Key). Hết thời gian chờ / mất kết nối thì không biết inventory đã làm hay chưa →
+     * gọi lại cùng khóa tới khi lần trước chạy xong (inventory trả DUPLICATE_REQUEST khi còn đang chạy, xong thì trả kết
+     * quả cũ) để biết kết quả thật; vẫn không biết thì 503.
+     */
+    JsonNode inventoryCall(Supplier<JsonNode> call) {
+        try {
+            return downstream(call);
+        } catch (BusinessException ex) {
+            if (ex.getCode() != ErrorCode.SERVICE_UNAVAILABLE) {
+                throw ex;
+            }
+        }
+        for (int i = 0; i < IN_FLIGHT_POLLS; i++) {
+            try {
+                return call.get();
+            } catch (BusinessException ex) {
+                if (ex.getCode() != ErrorCode.DUPLICATE_REQUEST) {
+                    throw ex;
+                }
+            } catch (RuntimeException ex) {
+                break;
+            }
+            try {
+                Thread.sleep(IN_FLIGHT_POLL_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "Không gọi được dịch vụ liên quan, thử lại sau");
     }
 
     private LocalDate today() {
