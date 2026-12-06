@@ -21,7 +21,8 @@ import lombok.Setter;
 @Setter
 public class StockItem {
 
-    public enum Status { AVAILABLE, HOLD, IN_TRANSIT, RENTED, LOANED, SOLD, DAMAGED, RETURNED_TO_SUPPLIER }
+    /** LOST: mất trên đường chuyển kho (xử lý sai lệch "ghi nhận mất"). */
+    public enum Status { AVAILABLE, HOLD, IN_TRANSIT, RENTED, LOANED, SOLD, DAMAGED, RETURNED_TO_SUPPLIER, LOST }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
