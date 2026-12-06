@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
+import { stockAt } from '../inventory/mockInventory'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
 
 export type StocktakeStatus = 'DRAFT' | 'COUNTING' | 'PENDING_APPROVAL' | 'COMPLETED' | 'CANCELLED'
@@ -23,6 +24,7 @@ export type Stocktake = {
   warehouseId: number
   status: StocktakeStatus
   lockTransactions: boolean
+  createdByUserId: number
   createdBy: string
   approvedBy: string | null
   startedAt: string | null
@@ -57,13 +59,6 @@ type StocktakeStore = {
 
 const products = catalogConfigs.products.seed
 const INT_MAX = 2_147_483_647
-const mockQuantityAtWarehouse = (productId: number, warehouseId: number) => {
-  const product = products.find((item) => item.id === productId)
-  const total = Number(product?.stockAvailable ?? 0)
-  const each = Math.floor(total / warehouseSeed.length)
-  const remainder = total % warehouseSeed.length
-  return each + (warehouseId <= remainder ? 1 : 0)
-}
 
 function createSnapshot(productIds: number[], warehouseId: number): StocktakeItem[] {
   return productIds.flatMap((id) => {
@@ -75,7 +70,7 @@ function createSnapshot(productIds: number[], warehouseId: number): StocktakeIte
       productName: product.name,
       unit: String(product.unit),
       hasSerial: Boolean(product.hasSerial),
-      systemQty: mockQuantityAtWarehouse(product.id, warehouseId),
+      systemQty: stockAt(product.id, warehouseId),
       actualQty: null,
       scannedSerials: [],
       note: '',
@@ -118,6 +113,7 @@ function makeInitialStocktakes(): Stocktake[] {
       warehouseId: 1,
       status: 'COMPLETED',
       lockTransactions: false,
+      createdByUserId: 2,
       createdBy: 'Nguyễn Văn An',
       approvedBy: 'Trần Thị Bình',
       startedAt: createdAt(5),
@@ -132,6 +128,7 @@ function makeInitialStocktakes(): Stocktake[] {
       warehouseId: 2,
       status: 'PENDING_APPROVAL',
       lockTransactions: true,
+      createdByUserId: 2,
       createdBy: 'Lê Quốc Cường',
       approvedBy: null,
       startedAt: createdAt(2),
@@ -146,6 +143,7 @@ function makeInitialStocktakes(): Stocktake[] {
       warehouseId: 3,
       status: 'COUNTING',
       lockTransactions: false,
+      createdByUserId: mockSessionUser.id,
       createdBy: mockSessionUser.fullName,
       approvedBy: null,
       startedAt: createdAt(1),
@@ -167,6 +165,11 @@ export const useStocktakeStore = create<StocktakeStore>((set, get) => ({
     if (productIds.some((id) => !products.some((product) => product.id === id))) {
       return { record: null, error: 'Danh sách có sản phẩm không hợp lệ.' }
     }
+    if (get().stocktakes.some((item) =>
+      item.warehouseId === input.warehouseId && ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
+    )) {
+      return { record: null, error: 'Kho đã có phiếu kiểm kê chưa hoàn tất.' }
+    }
 
     const id = Math.max(0, ...get().stocktakes.map((item) => item.id)) + 1
     const now = new Date().toISOString()
@@ -176,6 +179,7 @@ export const useStocktakeStore = create<StocktakeStore>((set, get) => ({
       warehouseId: input.warehouseId,
       status: 'DRAFT',
       lockTransactions: input.lockTransactions,
+      createdByUserId: mockSessionUser.id,
       createdBy: mockSessionUser.fullName,
       approvedBy: null,
       startedAt: null,
@@ -254,6 +258,8 @@ export const useStocktakeStore = create<StocktakeStore>((set, get) => ({
   approve: (id) => {
     const record = get().stocktakes.find((item) => item.id === id)
     if (!record || record.status !== 'PENDING_APPROVAL') return 'Chỉ có thể duyệt phiếu đang chờ duyệt.'
+    if (!mockSessionUser.roles.includes('MANAGER')) return 'Chỉ quản lý mới được duyệt phiếu kiểm kê.'
+    if (record.createdByUserId === mockSessionUser.id) return 'Người lập phiếu không được tự duyệt.'
     set((state) => ({
       stocktakes: state.stocktakes.map((item) => item.id === id
         ? {
@@ -282,6 +288,14 @@ export const useStocktakeStore = create<StocktakeStore>((set, get) => ({
 }))
 
 export const stocktakeWarehouses = warehouseSeed
+export function getWarehouseTransactionLock(warehouseId: number) {
+  return useStocktakeStore.getState().stocktakes.find((item) =>
+    item.warehouseId === warehouseId &&
+    item.lockTransactions &&
+    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
+  ) ?? null
+}
+
 export const stocktakeProducts = products.map((product) => ({
   id: product.id,
   code: product.code,

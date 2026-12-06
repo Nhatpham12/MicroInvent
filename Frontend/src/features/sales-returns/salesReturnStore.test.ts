@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { salesReturnRemainingQty, useSalesReturnStore } from './salesReturnStore'
 
-function createReturn(qty: number, exportSlipId = 4) {
+function createReturn(qty: number, exportSlipId = 4, refundAmount = 0) {
   return useSalesReturnStore.getState().create({
     exportSlipId,
     returnWarehouseId: 2,
@@ -9,7 +9,7 @@ function createReturn(qty: number, exportSlipId = 4) {
     daysSinceDelivery: 4,
     feeRate: 0,
     feeAmount: 0,
-    refundAmount: 100_000,
+    refundAmount,
     newExportSlipId: null,
     reason: 'Khách yêu cầu trả hàng.',
     lines: [{
@@ -63,5 +63,39 @@ describe('sales returns', () => {
 
     expect(result.record).toBeNull()
     expect(result.error).toContain('đã giao hàng')
+  })
+
+  it('rejects manually entered refunds until the return policy is confirmed', () => {
+    const result = createReturn(1, 4, 100_000)
+
+    expect(result.record).toBeNull()
+    expect(result.error).toContain('chính sách đổi/trả')
+  })
+
+  it('rejects an exchange without a linked replacement export slip', () => {
+    const result = useSalesReturnStore.getState().create({
+      exportSlipId: 4,
+      returnWarehouseId: 2,
+      returnType: 'EXCHANGE_HIGHER_EQUAL',
+      daysSinceDelivery: 4,
+      feeRate: 0,
+      feeAmount: 0,
+      refundAmount: 0,
+      newExportSlipId: null,
+      reason: 'Khách yêu cầu đổi hàng.',
+      lines: [{
+        exportLineIndex: 0,
+        productId: 1,
+        productCode: 'SP-0001',
+        productName: 'Cáp HDMI 2m',
+        unit: 'Bộ',
+        hasSerial: false,
+        qty: 1,
+        serials: [],
+        condition: 'GOOD',
+      }],
+    })
+    expect(result.record).toBeNull()
+    expect(result.error).toContain('chưa hỗ trợ')
   })
 })

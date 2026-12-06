@@ -9,7 +9,7 @@ function currentLocalDate() {
 }
 
 function createContract(productId: number, qty = 2, serials: string[] = []) {
-  return useRentalStore.getState().create({
+  const result = useRentalStore.getState().create({
     rentalType: serials.length ? 'LOAN' : 'RENT',
     warehouseId: 1,
     customerId: 1,
@@ -19,6 +19,8 @@ function createContract(productId: number, qty = 2, serials: string[] = []) {
     note: '',
     items: [{ productId, qty, dailyRate: serials.length ? 0 : 1_000, serials }],
   })
+  if (result.error || !result.contract) throw new Error(result.error ?? 'Rental contract was not created.')
+  return result.contract
 }
 
 describe('rental returns', () => {
@@ -90,6 +92,41 @@ describe('rental returns', () => {
 
     expect(result).toContain('Serial trả')
     expect(useRentalStore.getState().contracts[0].items[0].returnedQty).toBe(0)
+  })
+
+  it('rejects a serial already held by another open rental and compares serials case-insensitively on return', () => {
+    const product = rentalProducts(1, []).find((item) => item.hasSerial)
+    expect(product).toBeDefined()
+    if (!product) throw new Error('Sample serial-tracked product is required.')
+
+    const contract = createContract(product.id, 1, ['SN-RENT-001'])
+    const duplicate = useRentalStore.getState().create({
+      rentalType: 'LOAN',
+      warehouseId: 1,
+      customerId: 1,
+      startDate: '2026-01-01',
+      dueDate: '2030-01-01',
+      depositAmount: 0,
+      note: '',
+      items: [{ productId: product.id, qty: 1, dailyRate: 0, serials: ['sn-rent-001'] }],
+    })
+    expect(duplicate.contract).toBeNull()
+    expect(duplicate.error).toContain('đang được giữ')
+
+    expect(useRentalStore.getState().processReturn({
+      contractId: contract.id,
+      returnWarehouseId: 1,
+      returnDate: currentLocalDate(),
+      penaltyAmount: 0,
+      depositDeducted: 0,
+      note: '',
+      items: [{
+        itemId: contract.items[0].id,
+        qty: 1,
+        serials: ['sn-rent-001'],
+        condition: 'GOOD',
+      }],
+    })).toBeNull()
   })
 
   it('returns good items to the receiving warehouse availability', () => {

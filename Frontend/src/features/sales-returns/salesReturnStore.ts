@@ -52,7 +52,7 @@ const initialReturns: SalesReturnRecord[] = [
     daysSinceDelivery: 2,
     feeRate: 0,
     feeAmount: 0,
-    refundAmount: 240_000,
+    refundAmount: 0,
     newExportSlipId: null,
     status: 'COMPLETED',
     reason: 'Khách trả lại một sản phẩm do không còn nhu cầu.',
@@ -173,11 +173,12 @@ export const useSalesReturnStore = create<SalesReturnStore>((set, get) => ({
       })
     }
 
+    if (input.returnType !== 'RETURN' || input.newExportSlipId !== null) {
+      return { record: null, error: 'Luồng đổi hàng chưa hỗ trợ tạo phiếu xuất hàng đổi.' }
+    }
     if (!Number.isInteger(input.daysSinceDelivery) || input.daysSinceDelivery < 0 ||
-      !Number.isFinite(input.feeRate) || input.feeRate < 0 ||
-      !Number.isFinite(input.feeAmount) || input.feeAmount < 0 ||
-      !Number.isFinite(input.refundAmount) || input.refundAmount < 0) {
-      return { record: null, error: 'Số ngày, phí và tiền hoàn phải là giá trị không âm hợp lệ.' }
+      input.feeRate !== 0 || input.feeAmount !== 0 || input.refundAmount !== 0) {
+      return { record: null, error: 'Chưa thể ghi nhận phí hoặc tiền hoàn khi chính sách đổi/trả chưa được xác nhận.' }
     }
 
     const id = Math.max(0, ...get().returns.map((item) => item.id)) + 1
