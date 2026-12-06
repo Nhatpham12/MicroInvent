@@ -312,7 +312,7 @@ type ExportStore = {
   slips: ExportSlip[]
   create: (input: ExportInput) => ExportSlip
   update: (id: number, input: ExportInput) => void
-  setStatus: (id: number, status: ExportStatus) => void
+  setStatus: (id: number, status: ExportStatus) => string | null
 }
 
 export const useExportStore = create<ExportStore>((set, get) => ({
@@ -320,7 +320,7 @@ export const useExportStore = create<ExportStore>((set, get) => ({
   create: (input) => {
     const id = Math.max(0, ...get().slips.map((slip) => slip.id)) + 1
     const totals = calculateTotals(input.lines, input.vatRate)
-    const stockReserved = input.shortages.length === 0
+    const stockReserved = getExportShortages(input.lines, input.warehouseId).length === 0
     const slip: ExportSlip = {
       ...input,
       ...totals,
@@ -330,7 +330,7 @@ export const useExportStore = create<ExportStore>((set, get) => ({
       stockReserved,
       paidAmount: 0,
       paymentStatus: 'UNPAID',
-      createdBy: 'Nguyễn An',
+      createdBy: mockSessionUser.displayName,
       confirmedBy: '',
       exportedBy: '',
       createdAt: new Date().toISOString(),
@@ -354,7 +354,7 @@ export const useExportStore = create<ExportStore>((set, get) => ({
               ...input,
               ...totals,
               status: 'PENDING',
-              stockReserved: input.shortages.length === 0,
+              stockReserved: getExportShortages(input.lines, input.warehouseId, id).length === 0,
               confirmedAt: null,
               confirmedBy: '',
             }
@@ -363,6 +363,11 @@ export const useExportStore = create<ExportStore>((set, get) => ({
     }))
   },
   setStatus: (id, status) => {
+    const slip = get().slips.find((item) => item.id === id)
+    if (!slip) return 'Không tìm thấy phiếu xuất.'
+    if (status === 'CONFIRMED' && getExportShortages(slip.lines, slip.warehouseId, id).length > 0) {
+      return 'Kho xuất không còn đủ tồn khả dụng vì hàng đã được giữ cho phiếu khác.'
+    }
     const now = new Date().toISOString()
     set((state) => ({
       slips: state.slips.map((slip) =>
@@ -374,15 +379,16 @@ export const useExportStore = create<ExportStore>((set, get) => ({
               ...slip,
               status,
               confirmedAt: status === 'CONFIRMED' ? now : slip.confirmedAt,
-              confirmedBy: status === 'CONFIRMED' ? 'Nguyễn An' : slip.confirmedBy,
+              confirmedBy: status === 'CONFIRMED' ? mockSessionUser.displayName : slip.confirmedBy,
               exportedAt: status === 'EXPORTED' ? now : slip.exportedAt,
-              exportedBy: status === 'EXPORTED' ? 'Nguyễn An' : slip.exportedBy,
+              exportedBy: status === 'EXPORTED' ? mockSessionUser.displayName : slip.exportedBy,
               cancelledAt: status === 'CANCELLED' ? now : slip.cancelledAt,
               stockReserved: status === 'EXPORTED' || status === 'CANCELLED' ? false : slip.stockReserved,
             }
           : slip,
       ),
     }))
+    return null
   },
 }))
 
@@ -420,3 +426,29 @@ export const exportProducts: {
     3: Math.max(0, Number(product.stockAvailable) - 3),
   },
 }))
+
+export function getExportAvailable(productId: number, warehouseId: number, excludeSlipId?: number) {
+  const product = exportProducts.find((item) => item.id === productId)
+  if (!product) return 0
+  const reserved = useExportStore.getState().slips
+    .filter((slip) =>
+      slip.id !== excludeSlipId &&
+      slip.warehouseId === warehouseId &&
+      slip.stockReserved &&
+      ['PENDING', 'CONFIRMED'].includes(slip.status),
+    )
+    .reduce((total, slip) => total + slip.lines
+      .filter((line) => line.productId === productId)
+      .reduce((quantity, line) => quantity + line.qty, 0), 0)
+  return Math.max(0, (product.availableByWarehouse[warehouseId] ?? 0) - reserved)
+}
+
+function getExportShortages(lines: ExportLine[], warehouseId: number, excludeSlipId?: number) {
+  const requestedByProduct = new Map<number, number>()
+  for (const line of lines) {
+    requestedByProduct.set(line.productId, (requestedByProduct.get(line.productId) ?? 0) + line.qty)
+  }
+  return [...requestedByProduct].filter(([productId, requested]) =>
+    requested > getExportAvailable(productId, warehouseId, excludeSlipId),
+  )
+}

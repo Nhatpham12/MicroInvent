@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
 import { mockSessionUser } from '../auth/mockSession'
 import {
@@ -8,6 +8,7 @@ import {
   exportProducts,
   exportSalesUsers,
   exportWarehouses,
+  getExportAvailable,
   useExportStore,
 } from './exportStore'
 import type {
@@ -55,7 +56,7 @@ function dateTime(value: string | null) {
     : date.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-function makeLine(productId: number, warehouseId: number): ExportLine {
+function makeLine(productId: number, warehouseId: number, excludeSlipId?: number): ExportLine {
   const product = exportProducts.find((item) => item.id === productId) ?? exportProducts[0]
   return {
     productId: product.id,
@@ -66,11 +67,11 @@ function makeLine(productId: number, warehouseId: number): ExportLine {
     qty: 1,
     unitPrice: product.defaultPrice,
     serials: [],
-    available: product.availableByWarehouse[warehouseId] ?? 0,
+    available: getExportAvailable(product.id, warehouseId, excludeSlipId),
   }
 }
 
-function getShortages(lines: ExportLine[], warehouseId: number): ExportShortage[] {
+function getShortages(lines: ExportLine[], warehouseId: number, excludeSlipId?: number): ExportShortage[] {
   const requestedByProduct = new Map<number, { line: ExportLine; requested: number }>()
   for (const line of lines) {
     const current = requestedByProduct.get(line.productId)
@@ -82,8 +83,7 @@ function getShortages(lines: ExportLine[], warehouseId: number): ExportShortage[
 
   return [...requestedByProduct.entries()].flatMap(([productId, item]) => {
     const line = item.line
-    const product = exportProducts.find((option) => option.id === productId)
-    const available = product?.availableByWarehouse[warehouseId] ?? 0
+    const available = getExportAvailable(productId, warehouseId, excludeSlipId)
     const shortage = Math.max(0, item.requested - available)
     if (!shortage) return []
     return [{
@@ -98,7 +98,7 @@ function getShortages(lines: ExportLine[], warehouseId: number): ExportShortage[
           return {
             warehouseId: warehouse.id,
             warehouseName: warehouse.name,
-            available: product?.availableByWarehouse[warehouse.id] ?? 0,
+            available: getExportAvailable(productId, warehouse.id, excludeSlipId),
           }
         })
         .filter((warehouse) => warehouse.available > 0),
@@ -314,13 +314,14 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
   const [lines, setLines] = useState<ExportLine[]>(
     slip?.lines.map((item) => ({
       ...item,
-      available: exportProducts.find((product) => product.id === item.productId)?.availableByWarehouse[slip.warehouseId] ?? 0,
+      available: getExportAvailable(item.productId, slip.warehouseId, slip.id),
     })) ?? [makeLine(exportProducts[0].id, exportWarehouses[0].id)],
   )
   const [error, setError] = useState('')
   const [isDirty, setIsDirty] = useState(false)
 
-  const shortages = useMemo(() => getShortages(lines, warehouseId), [lines, warehouseId])
+  const blocker = useBlocker(isDirty)
+  const shortages = useMemo(() => getShortages(lines, warehouseId, slip?.id), [lines, slip?.id, warehouseId])
   const subtotal = lines.reduce((sum, item) => sum + item.qty * priceFor(item), 0)
   const vatAmount = vatRate === 'NONE' ? 0 : Math.round(subtotal * Number(vatRate)) / 100
   const total = subtotal + vatAmount
@@ -332,37 +333,30 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
       event.preventDefault()
       event.returnValue = ''
     }
-    const handleInternalNavigation = (event: MouseEvent) => {
-      if (!(event.target instanceof Element)) return
-      const link = event.target.closest('a[href]')
-      if (!(link instanceof HTMLAnchorElement) || link.target || link.origin !== window.location.origin) return
-      const target = new URL(link.href)
-      if (target.pathname === window.location.pathname && target.search === window.location.search) return
-      if (!window.confirm('Bạn có thay đổi chưa lưu. Rời trang và bỏ các thay đổi này?')) {
-        event.preventDefault()
-        event.stopPropagation()
-        return
-      }
-      setIsDirty(false)
-    }
     window.addEventListener('beforeunload', handleBeforeUnload)
-    document.addEventListener('click', handleInternalNavigation, true)
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload)
-      document.removeEventListener('click', handleInternalNavigation, true)
     }
   }, [isDirty])
+
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (window.confirm('Bạn có thay đổi chưa lưu. Rời trang và bỏ các thay đổi này?')) {
+      blocker.proceed()
+    } else {
+      blocker.reset()
+    }
+  }, [blocker])
 
   function changeWarehouse(value: number) {
     setWarehouseId(value)
     setLines((current) => current.map((item) => {
-      const product = exportProducts.find((option) => option.id === item.productId)
-      return { ...item, available: product?.availableByWarehouse[value] ?? 0 }
+      return { ...item, available: getExportAvailable(item.productId, value, slip?.id) }
     }))
   }
 
   function changeProduct(index: number, productId: number) {
-    const next = makeLine(productId, warehouseId)
+    const next = makeLine(productId, warehouseId, slip?.id)
     setLines((current) => current.map((item, lineIndex) => lineIndex === index ? next : item))
   }
 
@@ -445,7 +439,13 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
         : 'Lưu thay đổi phiếu xuất? Phiếu đã xác nhận sẽ trở về trạng thái chờ xác nhận.'
       if (window.confirm(prompt)) {
         update(slip.id, input)
-        if (confirmImmediately) setStatus(slip.id, 'CONFIRMED')
+        if (confirmImmediately) {
+          const statusError = setStatus(slip.id, 'CONFIRMED')
+          if (statusError) {
+            setError(statusError)
+            return
+          }
+        }
         setIsDirty(false)
         navigate(`/exports/${slip.id}`)
       }
@@ -453,7 +453,13 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
     }
     if (confirmImmediately && !window.confirm('Tạo và xác nhận phiếu xuất này?')) return
     const created = create(input)
-    if (confirmImmediately) setStatus(created.id, 'CONFIRMED')
+    if (confirmImmediately) {
+      const statusError = setStatus(created.id, 'CONFIRMED')
+      if (statusError) {
+        setError(statusError)
+        return
+      }
+    }
     setIsDirty(false)
     navigate(`/exports/${created.id}`)
   }
@@ -635,7 +641,9 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
   const navigate = useNavigate()
 
   function confirmStatus(status: ExportStatus, prompt: string) {
-    if (window.confirm(prompt)) setStatus(slip.id, status)
+    if (!window.confirm(prompt)) return
+    const error = setStatus(slip.id, status)
+    if (error) window.alert(error)
   }
 
   const timeline = [
