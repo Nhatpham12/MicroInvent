@@ -98,9 +98,9 @@ public class ReadModelEventWriter {
                 throw new IllegalArgumentException("export.exported: dòng " + lineNo + " thiếu productId / qty > 0");
             }
             BigDecimal q = BigDecimal.valueOf(qty);
-            BigDecimal revenue = nonNegative("return.completed", "unitPrice", money(line.get("unitPrice"))).multiply(q)
+            BigDecimal revenue = nonNegative("export.exported", "unitPrice", money(line.get("unitPrice"))).multiply(q)
                     .setScale(2, RoundingMode.HALF_UP);
-            BigDecimal cost = nonNegative("return.completed", "unitCost", money(line.get("unitCost"))).multiply(q)
+            BigDecimal cost = nonNegative("export.exported", "unitCost", money(line.get("unitCost"))).multiply(q)
                     .setScale(2, RoundingMode.HALF_UP);
             CatalogClient.Product info = productInfo.get(productId);
             jdbc.update("""
