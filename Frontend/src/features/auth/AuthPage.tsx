@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { authenticateMockUser } from './mockAuth'
 import './AuthPage.css'
 
 type AuthPageProps = {
@@ -94,7 +95,12 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setNotice('Giao diện đăng nhập đã sẵn sàng; kết nối API sẽ được bổ sung sau khi chốt hợp đồng backend.')
+    if (!authenticateMockUser(username, password)) {
+      showError('Tài khoản demo không hợp lệ. Dùng admin / 123456 để đăng nhập.')
+      return
+    }
+
+    navigate('/dashboard', { replace: true })
   }
 
   function handleSendOtp(event: FormEvent<HTMLFormElement>) {
@@ -206,7 +212,7 @@ function AuthPage({ mode }: AuthPageProps) {
                 Đăng nhập
               </button>
               <p className="auth-helper">
-                Chưa có tài khoản? Liên hệ quản trị viên để được cấp.
+                Đăng nhập demo: <strong>admin / 123456</strong>. Phiên đăng nhập chỉ dùng cho giao diện mẫu.
               </p>
             </form>
           )}

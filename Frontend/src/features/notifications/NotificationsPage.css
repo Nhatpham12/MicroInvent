@@ -1,0 +1,362 @@
+.notifications-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px 32px 40px;
+  color: #172033;
+}
+
+.notifications-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.notifications-breadcrumb {
+  margin: 0 0 6px;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.notifications-heading h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+.notifications-subtitle {
+  margin: 5px 0 0;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.notifications-sample-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #ffe58f;
+  border-radius: 20px;
+  padding: 5px 11px;
+  color: #ad6800;
+  background: #fffbe6;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.notifications-sample-badge i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #faad14;
+}
+
+.notifications-card {
+  overflow: hidden;
+  border: 1px solid #e3e7ee;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 3%);
+}
+
+.notifications-toolbar {
+  display: flex;
+  min-height: 62px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid #edf0f4;
+  padding: 0 20px;
+}
+
+.notifications-tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 20px;
+}
+
+.notifications-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  padding: 0 2px;
+  color: #687386;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.notifications-tabs button:hover,
+.notifications-tabs button.is-active {
+  color: #315ed2;
+}
+
+.notifications-tabs button.is-active {
+  font-weight: 600;
+}
+
+.notifications-tabs button.is-active::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: #315ed2;
+  content: '';
+}
+
+.notifications-tabs button span {
+  min-width: 20px;
+  border-radius: 12px;
+  padding: 2px 6px;
+  color: #687386;
+  background: #f2f4f7;
+  font-size: 11px;
+  text-align: center;
+}
+
+.notifications-mark-all {
+  border: 0;
+  padding: 8px 0 8px 8px;
+  color: #315ed2;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.notifications-mark-all:hover:not(:disabled) {
+  color: #2148ad;
+  text-decoration: underline;
+}
+
+.notifications-mark-all:disabled {
+  color: #98a2b3;
+  cursor: not-allowed;
+}
+
+.notifications-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notifications-list li + li {
+  border-top: 1px solid #edf0f4;
+}
+
+.notification-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 14px;
+  padding: 17px 20px;
+  color: inherit;
+  text-decoration: none;
+  transition: background 120ms ease;
+}
+
+.notification-item:hover {
+  background: #f8fafc;
+}
+
+.notification-item.is-unread {
+  background: #f8fbff;
+}
+
+.notification-item.is-unread:hover {
+  background: #f1f6ff;
+}
+
+.notification-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.notification-icon-receipt {
+  color: #1570ef;
+  background: #eff8ff;
+}
+
+.notification-icon-export {
+  color: #7a5af8;
+  background: #f4f3ff;
+}
+
+.notification-icon-transfer {
+  color: #087e8b;
+  background: #e6f7f8;
+}
+
+.notification-icon-rental {
+  color: #b54708;
+  background: #fffaeb;
+}
+
+.notification-icon-hold {
+  color: #c11574;
+  background: #fdf2fa;
+}
+
+.notification-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.notification-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notification-title-row strong {
+  color: #344054;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.notification-item.is-unread .notification-title-row strong {
+  color: #172033;
+}
+
+.notification-unread-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #315ed2;
+}
+
+.notification-message {
+  overflow-wrap: anywhere;
+  color: #687386;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.notification-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: #98a2b3;
+  font-size: 11px;
+}
+
+.notification-open {
+  color: #98a2b3;
+  font-size: 23px;
+  line-height: 1;
+}
+
+.notifications-empty {
+  display: flex;
+  min-height: 230px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #7a8497;
+  text-align: center;
+}
+
+.notifications-empty > span {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 50%;
+  color: #07805b;
+  background: #ecfdf3;
+  font-size: 20px;
+}
+
+.notifications-empty strong {
+  color: #344054;
+  font-size: 14px;
+}
+
+.notifications-empty p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.notifications-data-note {
+  margin: 0;
+  border: 1px solid #fedf89;
+  border-radius: 7px;
+  padding: 11px 14px;
+  color: #93370d;
+  background: #fffaeb;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .notifications-page {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+}
+
+@media (max-width: 600px) {
+  .notifications-page {
+    gap: 14px;
+    padding: 20px 16px 28px;
+  }
+
+  .notifications-heading h1 {
+    font-size: 22px;
+  }
+
+  .notifications-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
+    padding: 0 15px;
+  }
+
+  .notifications-tabs {
+    min-height: 48px;
+  }
+
+  .notifications-mark-all {
+    align-self: flex-end;
+    margin-bottom: 8px;
+  }
+
+  .notification-item {
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px 12px;
+  }
+
+  .notification-icon {
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+    font-size: 16px;
+  }
+
+  .notification-title-row strong {
+    font-size: 12px;
+  }
+
+  .notification-open {
+    padding-top: 5px;
+    font-size: 20px;
+  }
+}

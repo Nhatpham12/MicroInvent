@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { catalogConfigs } from '../catalog/catalogData'
+import { warehouseSeed } from '../warehouses/warehouseStore'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 
 export type ReceiptStatus = 'DRAFT' | 'CONFIRMED' | 'CANCELLED'
@@ -221,11 +222,7 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
   },
 }))
 
-export const receiptWarehouses = [
-  { id: 1, code: 'HN01', name: 'Kho Hà Nội' },
-  { id: 2, code: 'HCM01', name: 'Kho Hồ Chí Minh' },
-  { id: 3, code: 'DN01', name: 'Kho Đà Nẵng' },
-]
+export const receiptWarehouses = warehouseSeed
 
 export const receiptPartners = {
   suppliers: suppliers.map((supplier) => ({
