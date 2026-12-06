@@ -244,6 +244,22 @@ public class InternalStockService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
                     Map.of("refType", "Chỉ nhận EXPORT_SLIP, RENTAL"));
         }
+        return doReserve(req);
+    }
+
+    /**
+     * Giữ hàng kho nguồn khi gửi duyệt phiếu chuyển kho (TransferService) – cùng quy tắc với {@link #reserve}.
+     * Không mở qua API nội bộ: phiếu chuyển nằm ngay trong inventory-service. Nhả bằng {@link #release}.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public StockResult reserveForTransfer(StockReserveRequest req) {
+        if (req.refType() != StockHold.RefType.TRANSFER) {
+            throw new IllegalArgumentException("reserveForTransfer chỉ dùng cho refType TRANSFER");
+        }
+        return doReserve(req);
+    }
+
+    private StockResult doReserve(StockReserveRequest req) {
         requireWritable(req.warehouseId());
         Map<Integer, Integer> qtyByProduct = new TreeMap<>();
         Map<Integer, List<String>> serialsByProduct = new TreeMap<>();
