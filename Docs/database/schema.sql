@@ -439,6 +439,7 @@ CREATE TABLE export_slips (
   total_amount     DECIMAL(18,2) NOT NULL DEFAULT 0,
   deposit_amount   DECIMAL(18,2) NOT NULL DEFAULT 0,
   paid_amount      DECIMAL(18,2) NOT NULL DEFAULT 0,
+  returned_credit  DECIMAL(18,2) NOT NULL DEFAULT 0,    -- giảm trừ công nợ do đổi / trả; còn nợ = total − paid − credit
   payment_status   ENUM('UNPAID','PARTIAL','PAID') NOT NULL DEFAULT 'UNPAID',
   due_date         DATE NULL,                           -- hạn thanh toán (công nợ)
   sales_user_id    INT NULL,                            -- nhân viên bán (báo cáo doanh thu NV)
@@ -525,8 +526,8 @@ CREATE TABLE rental_return_items (
   return_id       INT NOT NULL,
   rental_item_id  BIGINT NOT NULL,
   qty             INT NOT NULL CHECK (qty > 0),
-  serials         JSON NULL,
   rent_amount     DECIMAL(18,2) NOT NULL DEFAULT 0,     -- tiền thuê của SL trả lượt này, chốt lúc trả (hủy = 0)
+  serials         JSON NULL,
   item_condition  ENUM('GOOD','DAMAGED') NOT NULL DEFAULT 'GOOD',
   FOREIGN KEY (return_id) REFERENCES rental_returns(id),
   FOREIGN KEY (rental_item_id) REFERENCES rental_items(id)
@@ -544,7 +545,7 @@ CREATE TABLE sales_returns (
   fee_amount          DECIMAL(18,2) NOT NULL DEFAULT 0,
   refund_amount       DECIMAL(18,2) NOT NULL DEFAULT 0,
   new_export_slip_id  INT NULL,                         -- phiếu xuất hàng đổi mới
-  status              ENUM('DRAFT','COMPLETED','CANCELLED') NOT NULL DEFAULT 'DRAFT',
+  status              ENUM('DRAFT','COMPLETING','COMPLETED','CANCELLED') NOT NULL DEFAULT 'DRAFT', -- COMPLETING: hoàn tất dở, chỉ hoàn tất lại
   reason              VARCHAR(255),
   created_by          INT NOT NULL,
   created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -85,6 +85,7 @@ paths:
           type: string
           enum:
           - DRAFT
+          - COMPLETING
           - COMPLETED
           - CANCELLED
       - name: type
@@ -845,6 +846,7 @@ components:
           type: string
           enum:
           - DRAFT
+          - COMPLETING
           - COMPLETED
           - CANCELLED
         reason:

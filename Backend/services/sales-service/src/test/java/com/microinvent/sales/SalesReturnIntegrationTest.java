@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
@@ -25,6 +26,7 @@ import com.microinvent.sales.domain.ExportSlip;
 import com.microinvent.sales.domain.SalesReturn;
 import com.microinvent.sales.domain.SalesReturnItem;
 import com.microinvent.sales.domain.VatRate;
+import com.microinvent.sales.repository.SalesDocumentDao;
 import com.microinvent.sales.repository.SalesReturnRepository;
 import com.microinvent.sales.service.ExportSlipService;
 import com.microinvent.sales.service.SalesReturnService;
@@ -99,6 +101,8 @@ class SalesReturnIntegrationTest {
     SalesReturnRepository returns;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    SalesDocumentDao documents;
 
     private static int serialSeq = 1;
     private ExportSlipResponse slip;
@@ -140,7 +144,7 @@ class SalesReturnIntegrationTest {
     }
 
     @Test
-    void returnWithin7DaysCosts10PercentAndCompletes() {
+    void returnWithin7DaysCosts10PercentAndCompletes() throws Exception {
         SalesReturnResponse q = service.quote(req(2, List.of(item(plainItem, 2, null)), null));
         assertThat(q.returnType()).isEqualTo(SalesReturn.Type.RETURN);
         assertThat(q.daysSinceDelivery()).isEqualTo(3);
@@ -159,7 +163,8 @@ class SalesReturnIntegrationTest {
         assertThat(r.status()).isEqualTo(SalesReturn.Status.COMPLETED);
 
         ArgumentCaptor<InventoryClient.ReturnInRequest> in = ArgumentCaptor.forClass(InventoryClient.ReturnInRequest.class);
-        verify(inventory).returnIn(eq("SALES_RETURN:" + r.id()), in.capture());
+        // khóa cố định: phiếu + thời điểm tạo phiếu
+        verify(inventory).returnIn(matches("SALES_RETURN:" + r.id() + ":\\d+"), in.capture());
         assertThat(in.getValue().refType()).isEqualTo("SALES_RETURN");
         assertThat(in.getValue().warehouseId()).isEqualTo(2);
         assertThat(in.getValue().sourceRefId()).isEqualTo(slip.id());
@@ -170,10 +175,44 @@ class SalesReturnIntegrationTest {
                         org.assertj.core.groups.Tuple.tuple("DAMAGED", "700000"));
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_type = 'SALES_RETURN' "
                 + "AND aggregate_id = ?", String.class, r.id())).containsExactly("return.completed");
+        // payload cho report-service (Docs/api/report-events.md): kho / khách / nhân viên của phiếu bán gốc
+        com.fasterxml.jackson.databind.JsonNode ev = JSON.readTree(jdbc.queryForObject("SELECT payload FROM "
+                + "outbox_events WHERE aggregate_type = 'SALES_RETURN' AND aggregate_id = ?", String.class, r.id()));
+        assertThat(ev.path("warehouseId").asInt()).isEqualTo(1);
+        assertThat(ev.path("returnWarehouseId").asInt()).isEqualTo(2);
+        assertThat(ev.path("customerId").asInt()).isEqualTo(5);
+        assertThat(ev.path("salesUserId").asInt()).isEqualTo(7);
+        assertThat(ev.path("returnDate").asText()).isEqualTo(r.completedAt().toLocalDate().toString());
+        assertThat(ev.path("feeAmount").decimalValue()).isEqualByComparingTo(r.feeAmount());
+        assertThat(ev.path("lines")).extracting(l -> l.path("productId").asInt(), l -> l.path("qty").asInt(),
+                l -> l.path("unitPrice").decimalValue().stripTrailingZeros().toPlainString())
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(PLAIN, 2, "100000"),
+                        org.assertj.core.groups.Tuple.tuple(SERIAL, 1, "1000000"));
 
         Integer id = r.id();
         assertCode(() -> service.complete(id), ErrorCode.CONFLICT);
         assertCode(() -> service.cancel(id), ErrorCode.CONFLICT);
+
+        // công nợ: phiếu gốc 2.750.000 chưa thu; trả 1.320.000 − phí 132.000 = 1.188.000 trừ vào nợ phiếu gốc,
+        // khách chưa trả đồng nào nên không có tiền hoàn
+        assertThat(r.refundAmount()).isEqualByComparingTo("0");
+        SalesDocumentDao.SlipRow orig = documents.findSlip(slip.id()).orElseThrow();
+        assertThat(orig.returnedCredit()).isEqualByComparingTo("1188000");
+        assertThat(orig.outstanding()).isEqualByComparingTo("1562000");
+        assertThat(orig.paymentStatus()).isEqualTo("PARTIAL");
+        assertThat(documents.unpaidSaleSlips(null, null, 5)).filteredOn(x -> x.id().equals(slip.id()))
+                .singleElement().extracting(SalesDocumentDao.SlipRow::outstanding)
+                .satisfies(o -> assertThat(o).isEqualByComparingTo("1562000"));
+    }
+
+    @Test
+    void returnAllOfUnpaidSlipLeavesOnlyFeeAsDebt() {
+        // trả hết 2.750.000 trong 7 ngày, phí 10% → còn nợ đúng 275.000 tiền phí
+        SalesReturnResponse r = service.create(req(1, List.of(item(plainItem, 5, null),
+                new SalesReturnRequest.ReturnLine(serialItem, 2, serials, null)), null));
+        r = service.complete(r.id());
+        assertThat(r.refundAmount()).isEqualByComparingTo("0");
+        assertThat(documents.findSlip(slip.id()).orElseThrow().outstanding()).isEqualByComparingTo("275000");
     }
 
     @Test
@@ -241,9 +280,17 @@ class SalesReturnIntegrationTest {
         assertThat(exportSlips.get(newSlip).warehouseId()).isEqualTo(2);
         assertThat(exportSlips.get(newSlip).stockReserved()).isTrue();
 
-        service.complete(r.id());
+        paidInFull();
+        r = service.complete(r.id());
         assertThat(exportSlips.get(newSlip).status()).isEqualTo(ExportSlip.Status.EXPORTED);
         verify(inventory).commit(anyString(), argThat(c -> c.refId().equals(newSlip) && c.movementType().equals("EXPORT")));
+        // phiếu gốc đã thu đủ → 220.000 bù vào phiếu hàng đổi 550.000, khách còn nợ 330.000
+        assertThat(r.amountDue()).isEqualByComparingTo("330000");
+        assertThat(r.refundAmount()).isEqualByComparingTo("0");
+        SalesDocumentDao.SlipRow ex = documents.findSlip(newSlip).orElseThrow();
+        assertThat(ex.returnedCredit()).isEqualByComparingTo("220000");
+        assertThat(ex.outstanding()).isEqualByComparingTo("330000");
+        assertThat(documents.findSlip(slip.id()).orElseThrow().returnedCredit()).isEqualByComparingTo("0");
     }
 
     @Test
@@ -254,6 +301,56 @@ class SalesReturnIntegrationTest {
         assertThat(q.returnType()).isEqualTo(SalesReturn.Type.EXCHANGE_LOWER);
         assertThat(q.feeAmount()).isEqualByComparingTo("11000");
         assertThat(q.refundAmount()).isEqualByComparingTo("99000");
+
+        // phiếu gốc đã thu đủ: 209.000 bù hết phiếu hàng đổi 110.000 (PAID), dư 99.000 là tiền hoàn thật
+        SalesReturnResponse r = service.create(req(2, List.of(item(plainItem, 2, null)),
+                List.of(new ExportSlipRequest.Line(OTHER, 1, new BigDecimal("100000"), null))));
+        paidInFull();
+        r = service.complete(r.id());
+        assertThat(r.refundAmount()).isEqualByComparingTo("99000");
+        assertThat(r.amountDue()).isEqualByComparingTo("0");
+        SalesDocumentDao.SlipRow ex = documents.findSlip(r.newExportSlipId()).orElseThrow();
+        assertThat(ex.outstanding()).isEqualByComparingTo("0");
+        assertThat(ex.paymentStatus()).isEqualTo("PAID");
+    }
+
+    @Test
+    void failedCompletionAfterStockChangeIsCompletingOnlyRetryable() {
+        SalesReturnResponse r = service.create(req(2, List.of(item(plainItem, 1, null)),
+                List.of(new ExportSlipRequest.Line(OTHER, 1, null, null))));
+        Integer id = r.id();
+        Integer newSlip = r.newExportSlipId();
+        // phiếu hàng đổi chỉ sửa / tách / hủy qua phiếu đổi trả
+        assertCode(() -> exportSlips.cancel(newSlip), ErrorCode.CONFLICT);
+
+        // xuất hàng đổi xong (inventory đã trừ tồn) rồi nhận hàng trả hết thời gian chờ → rollback, COMPLETING
+        when(inventory.returnIn(anyString(), any())).thenThrow(new RuntimeException("Read timed out"));
+        assertCode(() -> service.complete(id), ErrorCode.SERVICE_UNAVAILABLE);
+        assertThat(service.get(id).status()).isEqualTo(SalesReturn.Status.COMPLETING);
+        assertThat(exportSlips.get(newSlip).status()).isNotEqualTo(ExportSlip.Status.EXPORTED);
+        assertCode(() -> service.cancel(id), ErrorCode.CONFLICT);
+        assertCode(() -> exportSlips.cancel(newSlip), ErrorCode.CONFLICT);
+
+        // hoàn tất lại: cùng khóa xuất / nhận hàng (inventory trả kết quả cũ, không trừ / cộng 2 lần)
+        org.mockito.Mockito.doReturn(ok()).when(inventory).returnIn(anyString(), any());
+        r = service.complete(id);
+        assertThat(r.status()).isEqualTo(SalesReturn.Status.COMPLETED);
+        assertThat(exportSlips.get(newSlip).status()).isEqualTo(ExportSlip.Status.EXPORTED);
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(inventory, org.mockito.Mockito.times(2)).commit(keys.capture(),
+                argThat(c -> c != null && c.refId().equals(newSlip)));
+        assertThat(keys.getAllValues()).allMatch(k -> k.matches("EXPORT_SLIP:" + newSlip + ":\\d+:export"))
+                .containsOnly(keys.getAllValues().get(0));
+        verify(inventory, org.mockito.Mockito.times(2)).returnIn(matches("SALES_RETURN:" + id + ":\\d+"), any());
+    }
+
+    @Test
+    void businessErrorBeforeStockChangeKeepsDraft() {
+        SalesReturnResponse r = service.create(req(2, List.of(item(plainItem, 1, null)), null));
+        when(inventory.returnIn(anyString(), any())).thenThrow(new BusinessException(ErrorCode.CONFLICT, "Serial lệch"));
+        assertCode(() -> service.complete(r.id()), ErrorCode.CONFLICT);
+        assertThat(service.get(r.id()).status()).isEqualTo(SalesReturn.Status.DRAFT);
+        assertThat(service.cancel(r.id()).status()).isEqualTo(SalesReturn.Status.CANCELLED);
     }
 
     @Test
@@ -311,6 +408,10 @@ class SalesReturnIntegrationTest {
     }
 
     // ------------------------------------------------------------------ tiện ích
+
+    private void paidInFull() {
+        jdbc.update("UPDATE export_slips SET paid_amount = total_amount, payment_status = 'PAID' WHERE id = ?", slip.id());
+    }
 
     private void exportedDaysAgo(int days) {
         jdbc.update("UPDATE export_slips SET export_date = ? WHERE id = ?",

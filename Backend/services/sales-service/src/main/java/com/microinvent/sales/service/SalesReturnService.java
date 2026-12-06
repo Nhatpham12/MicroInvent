@@ -34,10 +34,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 /**
@@ -46,9 +54,11 @@ import org.springframework.util.StringUtils;
  * <li>Báo giá: số ngày từ lúc xuất → % phí theo bảng {@link SalesReturnPolicy}; giá trị hàng trả / hàng đổi gồm VAT của
  * phiếu gốc; loại tự xác định (không có hàng đổi = trả hàng; hàng đổi ≥ hàng trả = đổi ngang/cao hơn; còn lại = đổi
  * thấp hơn).</li>
- * <li>Lập phiếu (DRAFT): chốt phí; hàng đổi lập thành phiếu xuất mới tại kho nhận trả và giữ hàng luôn (thiếu → 409).</li>
+ * <li>Lập phiếu (DRAFT): chốt phí; hàng đổi lập thành phiếu xuất mới tại kho nhận trả và giữ hàng luôn (thiếu → 409).
+ * Phiếu hàng đổi chỉ sửa / tách / hủy qua phiếu đổi trả.</li>
  * <li>Hoàn tất: xuất hàng đổi (xác nhận + xuất phiếu mới), nhận lại hàng trả qua inventory return-in (SALES_RETURN, kho
- * bất kỳ), ghi số hoàn / số khách trả thêm, phát return.completed (thanh toán / hoàn tiền do payments ghi nhận).</li>
+ * bất kỳ), trừ công nợ (giá trị hàng trả − phí: bù nợ phiếu gốc, dư thì bù phiếu hàng đổi, còn dư mới là tiền hoàn), phát
+ * return.completed. Lỗi sau khi inventory đã đổi tồn → COMPLETING: chỉ hoàn tất lại được (khóa cố định), không hủy.</li>
  * <li>Hủy (DRAFT): hủy phiếu xuất hàng đổi, nhả hàng giữ.</li>
  * </ul>
  */
@@ -59,6 +69,8 @@ public class SalesReturnService {
     static final String PREFIX = "PDT";
     static final String REF_TYPE = "SALES_RETURN";
 
+    private static final Logger log = LoggerFactory.getLogger(SalesReturnService.class);
+
     private final SalesReturnRepository returns;
     private final ExportSlipRepository slips;
     private final ExportSlipService exportSlips;
@@ -67,10 +79,12 @@ public class SalesReturnService {
     private final OutboxWriter outbox;
     private final SalesReturnPolicy policy;
     private final Clock clock;
+    /** Transaction riêng sau khi lần hoàn tất rollback (ghi COMPLETING). */
+    private final TransactionTemplate afterRollbackTx;
 
     public SalesReturnService(SalesReturnRepository returns, ExportSlipRepository slips, ExportSlipService exportSlips,
             InventoryClient inventory, CatalogClient catalog, OutboxWriter outbox, SalesReturnPolicy policy,
-            Clock clock) {
+            Clock clock, PlatformTransactionManager txManager) {
         this.returns = returns;
         this.slips = slips;
         this.exportSlips = exportSlips;
@@ -79,6 +93,8 @@ public class SalesReturnService {
         this.outbox = outbox;
         this.policy = policy;
         this.clock = clock;
+        this.afterRollbackTx = new TransactionTemplate(txManager);
+        this.afterRollbackTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     // ------------------------------------------------------------------ tra cứu
@@ -114,39 +130,54 @@ public class SalesReturnService {
     /** Tính phí đổi / trả theo bảng 3.8, không lưu gì. */
     @Transactional(readOnly = true)
     public SalesReturnResponse quote(SalesReturnRequest req) {
-        return SalesReturnResponse.of(build(req, null), true);
+        return SalesReturnResponse.of(build(req, null, exchangeGoods(req.exchangeItems())), true);
     }
 
-    /** Lập phiếu DRAFT, chốt phí; có hàng đổi thì lập phiếu xuất mới tại kho nhận trả và giữ hàng (thiếu → 409). */
+    /**
+     * Lập phiếu DRAFT, chốt phí; có hàng đổi thì lập phiếu xuất mới tại kho nhận trả và giữ hàng (thiếu → 409). Các lần
+     * gọi catalog / inventory chạy trước khi khóa phiếu gốc và dòng doc_sequences (không giữ khóa qua Feign).
+     * READ COMMITTED: lần kiểm sau khi khóa phải thấy phiếu đổi trả vừa commit của request khác (REPEATABLE READ thì
+     * vẫn đọc snapshot từ lần kiểm trước khi khóa).
+     */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public SalesReturnResponse create(SalesReturnRequest req) {
-        // Khóa phiếu xuất gốc tới hết transaction: 2 phiếu đổi trả cùng lúc của 1 phiếu xuất chạy tuần tự, phiếu sau
-        // thấy hàng phiếu trước đã trả (không thì cả 2 cùng qua kiểm "không trả quá số đã bán").
-        slips.lock(req.exportSlipId());
-        SalesReturn r = build(req, null);
-        r.setCode(nextCode(LocalDate.now(clock).getYear()));
-        r.setReason(trimToNull(req.reason()));
-        r.setCreatedBy(ExportSlipService.currentUserId());
-        returns.saveAndFlush(r);
+        BigDecimal exchangeGoods = exchangeGoods(req.exchangeItems());
+        build(req, null, exchangeGoods); // kiểm trước khi giữ hàng đổi
+        Integer exchangeSlipId = null;
         if (req.exchangeItems() != null && !req.exchangeItems().isEmpty()) {
             ExportSlip original = slips.findById(req.exportSlipId()).orElseThrow();
             ExportSlipResponse ex = exportSlips.create(new ExportSlipRequest(req.returnWarehouseId(),
                     ExportSlip.ExportType.SALE, original.getCustomerId(), null, null, original.getVatRate(), null, null,
-                    original.getSalesUserId(), "Hàng đổi cho phiếu " + r.getCode(), req.exchangeItems()));
+                    original.getSalesUserId(), "Hàng đổi cho phiếu xuất " + original.getCode(), req.exchangeItems()));
             if (!ex.stockReserved()) {
                 throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH, "Kho nhận trả không đủ hàng để đổi",
                         ex.shortages() != null && !ex.shortages().isEmpty() ? ex.shortages()
                                 : Map.of("serials", ex.unavailableSerials() == null ? List.of() : ex.unavailableSerials()));
             }
-            r.setNewExportSlipId(ex.id());
+            exchangeSlipId = ex.id();
+        }
+        // Khóa phiếu xuất gốc tới hết transaction rồi kiểm lại: 2 phiếu đổi trả cùng lúc của 1 phiếu xuất chạy tuần tự,
+        // phiếu sau thấy hàng phiếu trước đã trả (không thì cả 2 cùng qua kiểm "không trả quá số đã bán"). Lỗi ở đây
+        // thì phiếu hàng đổi rollback và tự nhả hàng giữ.
+        slips.lock(req.exportSlipId());
+        SalesReturn r = build(req, null, exchangeGoods);
+        r.setCode(nextCode(LocalDate.now(clock).getYear()));
+        r.setReason(trimToNull(req.reason()));
+        r.setCreatedBy(ExportSlipService.currentUserId());
+        r.setNewExportSlipId(exchangeSlipId);
+        returns.saveAndFlush(r);
+        if (exchangeSlipId != null) {
+            slips.findById(exchangeSlipId).orElseThrow().setNote("Hàng đổi cho phiếu " + r.getCode());
         }
         return SalesReturnResponse.of(r, true);
     }
 
     /**
      * Kiểm phiếu gốc + dòng trả, tính giá trị / phí / số hoàn. Phiếu gốc phải là phiếu bán đã xuất; không trả quá số đã
-     * bán (trừ các phiếu đổi trả chưa hủy khác); serial phải thuộc phiếu gốc và chưa trả.
+     * bán (trừ các phiếu đổi trả chưa hủy khác); serial phải thuộc phiếu gốc và chưa trả. {@code exchangeGoods}: tiền
+     * hàng đổi chưa VAT (tính trước bằng {@link #exchangeGoods}, không gọi catalog ở đây).
      */
-    SalesReturn build(SalesReturnRequest req, Integer excludeId) {
+    SalesReturn build(SalesReturnRequest req, Integer excludeId, BigDecimal exchangeGoods) {
         ExportSlipService.checkAccess(req.returnWarehouseId());
         ExportSlip slip = slips.findById(req.exportSlipId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu xuất gốc"));
@@ -210,7 +241,7 @@ public class SalesReturnService {
             goods = goods.add(si.getUnitPrice().multiply(BigDecimal.valueOf(l.qty())));
         }
         BigDecimal returnValue = withVat(goods, slip);
-        BigDecimal exchangeValue = withVat(exchangeGoods(req.exchangeItems()), slip);
+        BigDecimal exchangeValue = withVat(exchangeGoods, slip);
         boolean exchange = req.exchangeItems() != null && !req.exchangeItems().isEmpty();
         SalesReturn.Type type = !exchange ? SalesReturn.Type.RETURN
                 : exchangeValue.compareTo(returnValue) >= 0 ? SalesReturn.Type.EXCHANGE_HIGHER_EQUAL
@@ -274,52 +305,154 @@ public class SalesReturnService {
 
     // ------------------------------------------------------------------ hoàn tất / hủy
 
-    /** DRAFT → COMPLETED: xuất hàng đổi, nhận lại hàng trả tại kho nhận trả, phát return.completed. */
+    /**
+     * DRAFT / COMPLETING → COMPLETED: xuất hàng đổi, nhận lại hàng trả tại kho nhận trả, trừ công nợ, phát
+     * return.completed. Khóa gọi inventory cố định nên hoàn tất lại sau lỗi không trừ / cộng tồn 2 lần.
+     */
     public SalesReturnResponse complete(Integer id) {
         SalesReturn r = lock(id);
         ExportSlipService.checkAccess(r.getReturnWarehouseId());
-        requireDraft(r, "hoàn tất");
+        if (r.getStatus() != SalesReturn.Status.DRAFT && r.getStatus() != SalesReturn.Status.COMPLETING) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "Phiếu đang ở trạng thái " + r.getStatus() + ", không hoàn tất được");
+        }
+        AtomicBoolean stockTouched = new AtomicBoolean();
+        markCompletingOnRollback(id, stockTouched);
+        ExportSlip exchange = null;
         if (r.getNewExportSlipId() != null) {
-            ExportSlip ex = slips.findById(r.getNewExportSlipId()).orElseThrow();
-            if (ex.getStatus() == ExportSlip.Status.PENDING) {
-                exportSlips.confirm(ex.getId());
+            exchange = slips.findById(r.getNewExportSlipId()).orElseThrow();
+            if (exchange.getStatus() == ExportSlip.Status.PENDING) {
+                exportSlips.confirm(exchange.getId());
             }
-            if (ex.getStatus() != ExportSlip.Status.EXPORTED) {
-                exportSlips.export(ex.getId());
+            if (exchange.getStatus() != ExportSlip.Status.EXPORTED) {
+                Integer exchangeId = exchange.getId();
+                stockChange(stockTouched, () -> exportSlips.export(exchangeId));
             }
         }
         List<InventoryClient.ReturnLine> lines = r.getItems().stream()
                 .map(i -> new InventoryClient.ReturnLine(i.getProductId(), i.getQty(), i.getSerials(),
                         i.getItemCondition().name(), i.getUnitCost()))
                 .toList();
-        ExportSlipService.downstream(() -> inventory.returnIn(REF_TYPE + ":" + id, new InventoryClient.ReturnInRequest(
-                REF_TYPE, r.getReturnWarehouseId(), null, r.getExportSlipId(), id, ExportSlipService.currentUserId(),
-                lines)));
+        InventoryClient.ReturnInRequest request = new InventoryClient.ReturnInRequest(REF_TYPE,
+                r.getReturnWarehouseId(), null, r.getExportSlipId(), id, ExportSlipService.currentUserId(), lines);
+        stockChange(stockTouched, () -> ExportSlipService.downstream(() -> inventory.returnIn(returnKey(r), request)));
+        applyCredit(r, exchange);
         r.setStatus(SalesReturn.Status.COMPLETED);
         r.setCompletedBy(ExportSlipService.currentUserId());
         r.setCompletedAt(LocalDateTime.now(clock));
-        outbox.append(EventTypes.RETURN_COMPLETED, REF_TYPE, id, completedPayload(r));
+        outbox.append(EventTypes.RETURN_COMPLETED, REF_TYPE, id,
+                completedPayload(r, slips.findById(r.getExportSlipId()).orElseThrow()));
         return SalesReturnResponse.of(r, true);
     }
 
-    /** Hủy phiếu DRAFT: hủy phiếu xuất hàng đổi (nhả hàng giữ). */
+    /** Gọi đổi tồn ở inventory; xong (hoặc hết thời gian chờ – không biết đã làm chưa) thì đánh dấu đã đổi tồn. */
+    private static void stockChange(AtomicBoolean touched, Runnable call) {
+        try {
+            call.run();
+        } catch (BusinessException ex) {
+            if (ex.getCode() == ErrorCode.SERVICE_UNAVAILABLE) {
+                touched.set(true);
+            }
+            throw ex;
+        }
+        touched.set(true);
+    }
+
+    /**
+     * Lần hoàn tất rollback sau khi inventory đã xuất hàng đổi / nhận hàng trả → ghi COMPLETING (transaction riêng):
+     * không cho hủy nữa (hủy chỉ nhả hàng giữ, hàng đã xuất sẽ mất khỏi kho không chứng từ), chỉ cho hoàn tất lại.
+     */
+    private void markCompletingOnRollback(Integer id, AtomicBoolean stockTouched) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK || !stockTouched.get()) {
+                    return;
+                }
+                try {
+                    afterRollbackTx.executeWithoutResult(st -> returns.markCompleting(id));
+                } catch (RuntimeException ex) {
+                    log.error("Phiếu đổi trả {}: tồn kho đã đổi nhưng không ghi được COMPLETING: {}", id, ex.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
+     * Trừ công nợ: khách được giá trị hàng trả − phí. Bù nợ còn lại của phiếu gốc trước, dư thì bù phiếu hàng đổi, còn dư
+     * nữa (khách đã trả tiền phiếu gốc) mới là tiền hoàn thật. refundAmount / amountDue ghi lại theo số thật lúc hoàn tất.
+     */
+    private void applyCredit(SalesReturn r, ExportSlip exchange) {
+        BigDecimal credit = r.getReturnValue().subtract(r.getFeeAmount()).max(BigDecimal.ZERO);
+        ExportSlip original = slips.lock(r.getExportSlipId()).orElseThrow();
+        credit = credit.subtract(addCredit(original, credit));
+        BigDecimal due = BigDecimal.ZERO;
+        if (exchange != null) {
+            credit = credit.subtract(addCredit(exchange, credit));
+            due = outstanding(exchange);
+        }
+        r.setRefundAmount(credit);
+        r.setAmountDue(due);
+    }
+
+    /** Cộng tối đa {@code credit} vào giảm trừ của phiếu (không quá số còn nợ), cập nhật payment_status; trả số đã dùng. */
+    private static BigDecimal addCredit(ExportSlip s, BigDecimal credit) {
+        BigDecimal used = credit.min(outstanding(s));
+        if (used.signum() > 0) {
+            s.setReturnedCredit(s.getReturnedCredit().add(used));
+            s.setPaymentStatus(ExportSlip.PaymentStatus.valueOf(
+                    PaymentService.paymentStatus(s.getTotalAmount(), s.getPaidAmount(), s.getReturnedCredit())));
+        }
+        return used;
+    }
+
+    private static BigDecimal outstanding(ExportSlip s) {
+        return s.getTotalAmount().subtract(s.getPaidAmount()).subtract(s.getReturnedCredit()).max(BigDecimal.ZERO);
+    }
+
+    /**
+     * Khóa cố định của lần nhận hàng trả. Kèm thời điểm tạo phiếu: DB sales tạo lại / khôi phục thì id lặp lại, khóa chỉ
+     * theo id sẽ trùng khóa cũ còn trong Redis.
+     */
+    static String returnKey(SalesReturn r) {
+        String created = r.getCreatedAt() == null ? "" : ":" + r.getCreatedAt().toEpochSecond(java.time.ZoneOffset.UTC);
+        return REF_TYPE + ":" + r.getId() + created;
+    }
+
+    /** Hủy phiếu DRAFT: hủy phiếu xuất hàng đổi (nhả hàng giữ). COMPLETING (đã đổi tồn) → 409, chỉ hoàn tất lại. */
     public SalesReturnResponse cancel(Integer id) {
         SalesReturn r = lock(id);
         ExportSlipService.checkAccess(r.getReturnWarehouseId());
+        if (r.getStatus() == SalesReturn.Status.COMPLETING) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "Phiếu đang hoàn tất dở (kho đã xuất / nhận hàng), không hủy được – hãy bấm hoàn tất lại");
+        }
         requireDraft(r, "hủy");
+        r.setStatus(SalesReturn.Status.CANCELLED);
+        returns.flush(); // phiếu hàng đổi hết là "hàng đổi của phiếu còn mở" → hủy được ở dưới
         if (r.getNewExportSlipId() != null) {
             exportSlips.cancel(r.getNewExportSlipId());
         }
-        r.setStatus(SalesReturn.Status.CANCELLED);
         return SalesReturnResponse.of(r, true);
     }
 
-    private Map<String, Object> completedPayload(SalesReturn r) {
+    /**
+     * Payload theo Docs/api/report-events.md (report-service ghi REFUND + RETURN_FEE): warehouseId / customerId /
+     * salesUserId lấy từ phiếu bán gốc để doanh thu bị trừ đúng kho, khách, nhân viên đã bán; returnDate = ngày hoàn tất.
+     */
+    static Map<String, Object> completedPayload(SalesReturn r, ExportSlip original) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("returnId", r.getId());
         p.put("code", r.getCode());
         p.put("returnType", r.getReturnType().name());
         p.put("exportSlipId", r.getExportSlipId());
+        p.put("warehouseId", original.getWarehouseId());
+        p.put("customerId", original.getCustomerId());
+        p.put("salesUserId", original.getSalesUserId());
+        p.put("returnDate", r.getCompletedAt().toLocalDate().toString());
         p.put("newExportSlipId", r.getNewExportSlipId());
         p.put("returnWarehouseId", r.getReturnWarehouseId());
         p.put("daysSinceDelivery", r.getDaysSinceDelivery());

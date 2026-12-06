@@ -32,7 +32,8 @@ public class SalesReturn {
 
     public enum Type { RETURN, EXCHANGE_HIGHER_EQUAL, EXCHANGE_LOWER }
 
-    public enum Status { DRAFT, COMPLETED, CANCELLED }
+    /** COMPLETING: lần hoàn tất trước đã đổi tồn ở inventory rồi lỗi – chỉ được hoàn tất lại, không hủy. */
+    public enum Status { DRAFT, COMPLETING, COMPLETED, CANCELLED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

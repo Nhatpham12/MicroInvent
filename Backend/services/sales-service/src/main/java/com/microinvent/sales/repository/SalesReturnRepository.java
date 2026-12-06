@@ -19,6 +19,12 @@ public interface SalesReturnRepository extends JpaRepository<SalesReturn, Intege
     @Query("SELECT r FROM SalesReturn r WHERE r.id = :id")
     Optional<SalesReturn> lock(Integer id);
 
+    /** Sau khi lần hoàn tất lỗi mà inventory đã đổi tồn: DRAFT → COMPLETING (transaction riêng). */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE sales_returns SET status = 'COMPLETING' WHERE id = :id AND status = 'DRAFT'",
+            nativeQuery = true)
+    int markCompleting(Integer id);
+
     /** Dòng trả của các phiếu chưa hủy theo 1 phiếu xuất gốc – để không trả quá số đã bán / trả 1 serial 2 lần. */
     @Query("""
             SELECT i FROM SalesReturnItem i
