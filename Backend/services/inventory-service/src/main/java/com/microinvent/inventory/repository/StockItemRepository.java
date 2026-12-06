@@ -33,6 +33,9 @@ public interface StockItemRepository extends JpaRepository<StockItem, Long> {
     Page<StockItem> search(boolean allWarehouses, Collection<Integer> ids, Integer productId, StockItem.Status status,
             String keyword, Pageable pageable);
 
+    /** Đọc không khóa (vd tính giá trị phiếu chuyển theo giá vốn từng serial). */
+    List<StockItem> findBySerialIn(Collection<String> serials);
+
     @Query("SELECT i.serial FROM StockItem i WHERE i.serial IN :serials")
     List<String> findExistingSerials(Collection<String> serials);
 
