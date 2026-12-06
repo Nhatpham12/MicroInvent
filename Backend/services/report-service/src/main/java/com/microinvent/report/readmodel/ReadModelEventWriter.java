@@ -4,6 +4,7 @@ import com.microinvent.common.event.DomainEvent;
 import com.microinvent.common.event.EventTypes;
 import com.microinvent.report.client.CatalogClient;
 import com.microinvent.report.client.ProductLookup;
+import com.microinvent.report.messaging.EventValues;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
@@ -29,8 +30,9 @@ import org.springframework.transaction.annotation.Transactional;
  * giá bán gốc) + RETURN_FEE (phí đổi trả theo bảng 3.8). Hàng đổi mới đi qua export.exported như phiếu bán thường.</li>
  * </ul>
  * Payload rental.returned / return.completed: xem Docs/api/report-events.md (hợp đồng với nghiệp vụ T41, T42).
- * Chống xử lý trùng: processed_events (eventId) trong cùng transaction, thêm khóa duy nhất theo dòng phiếu (không
- * dùng INSERT IGNORE để lỗi dữ liệu vẫn báo ra thay vì ghi số sai). catalog lỗi lúc nhận event thì để trống nhóm
+ * Chống xử lý trùng: processed_events (eventId) trong cùng transaction, thêm khóa duy nhất theo dòng phiếu. Không
+ * dùng INSERT IGNORE, số sai kiểu / tràn / có phần lẻ thì ném lỗi ({@link EventValues}) → event vào DLQ thay vì
+ * ghi số sai. catalog lỗi lúc nhận event thì để trống nhóm
  * sản phẩm, {@link #backfillProductGroups()} điền lại sau.
  */
 @Service
@@ -63,7 +65,7 @@ public class ReadModelEventWriter {
     /** @return false nếu event đã xử lý trước đó */
     @Transactional
     public boolean write(DomainEvent event, Map<Integer, CatalogClient.Product> productInfo) {
-        if (jdbc.update("INSERT IGNORE INTO processed_events (event_id) VALUES (?)", event.eventId()) == 0) {
+        if (!EventValues.markProcessed(jdbc, event.eventId())) {
             return false;
         }
         Map<String, Object> p = event.payload() == null ? Map.of() : event.payload();
@@ -92,8 +94,8 @@ public class ReadModelEventWriter {
             lineNo++;
             Integer productId = toInt(line.get("productId"));
             Integer qty = toInt(line.get("qty"));
-            if (productId == null || qty == null) {
-                throw new IllegalArgumentException("export.exported: dòng " + lineNo + " thiếu productId / qty");
+            if (productId == null || qty == null || qty <= 0) {
+                throw new IllegalArgumentException("export.exported: dòng " + lineNo + " thiếu productId / qty > 0");
             }
             BigDecimal q = BigDecimal.valueOf(qty);
             BigDecimal revenue = money(line.get("unitPrice")).multiply(q).setScale(2, RoundingMode.HALF_UP);
@@ -288,30 +290,10 @@ public class ReadModelEventWriter {
     }
 
     static BigDecimal money(Object v) {
-        if (v == null) {
-            return BigDecimal.ZERO;
-        }
-        if (v instanceof BigDecimal b) {
-            return b;
-        }
-        try {
-            return new BigDecimal(v.toString().trim());
-        } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("Số tiền không hợp lệ: " + v, ex);
-        }
+        return EventValues.money(v);
     }
 
     static Integer toInt(Object v) {
-        if (v == null) {
-            return null;
-        }
-        if (v instanceof Number n) {
-            return n.intValue();
-        }
-        try {
-            return Integer.valueOf(v.toString().trim());
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        return EventValues.toInt(v);
     }
 }

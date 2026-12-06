@@ -55,20 +55,23 @@ public class StockMovementLoader {
         this.maxPages = maxPages;
     }
 
-    /** @return số dòng mới nạp */
+    /**
+     * @return số biến động mới sau mốc đã đọc (dòng nhặt lại trong bước quét chồng lấn không tính: driver MySQL mặc
+     *         định trả "found rows" nên không phân biệt được dòng mới và dòng đã có)
+     */
     public int loadForCurrentTenant() {
         EtlCursorDao.Cursor saved = cursors.find(CURSOR).orElse(null);
-        int inserted = 0;
         if (saved != null) {
-            inserted += rescanOverlap(saved);
+            rescanOverlap(saved);
         }
+        int loaded = 0;
         EtlCursorDao.Cursor cursor = saved != null ? saved : new EtlCursorDao.Cursor(START, 0);
         for (int page = 0; page < maxPages; page++) {
             List<InventoryFeedClient.Movement> rows = fetch(cursor.time(), cursor.id());
             if (rows.isEmpty()) {
                 break;
             }
-            inserted += insertAll(rows);
+            loaded += insertAll(rows);
             InventoryFeedClient.Movement last = rows.get(rows.size() - 1);
             cursor = new EtlCursorDao.Cursor(last.createdAt(), last.id());
             cursors.save(CURSOR, cursor);
@@ -76,14 +79,13 @@ public class StockMovementLoader {
                 break;
             }
         }
-        return inserted;
+        return loaded;
     }
 
     /** Đọc lại (mốc − overlap, mốc]; dừng ở mốc, không đổi mốc. */
-    private int rescanOverlap(EtlCursorDao.Cursor saved) {
+    private void rescanOverlap(EtlCursorDao.Cursor saved) {
         LocalDateTime since = saved.time().minus(overlap);
         long afterId = 0;
-        int inserted = 0;
         for (int page = 0; page < maxPages; page++) {
             List<InventoryFeedClient.Movement> rows = fetch(since, afterId);
             List<InventoryFeedClient.Movement> inWindow = new ArrayList<>();
@@ -95,7 +97,7 @@ public class StockMovementLoader {
                 }
                 inWindow.add(m);
             }
-            inserted += insertAll(inWindow);
+            insertAll(inWindow);
             if (reachedCursor || rows.size() < pageSize) {
                 break;
             }
@@ -103,7 +105,6 @@ public class StockMovementLoader {
             since = last.createdAt();
             afterId = last.id();
         }
-        return inserted;
     }
 
     private List<InventoryFeedClient.Movement> fetch(LocalDateTime since, long afterId) {
@@ -123,7 +124,7 @@ public class StockMovementLoader {
                 && m.createdAt() != null;
     }
 
-    /** Ghi theo lô; dòng đã có (source_movement_id trùng) giữ nguyên. @return số dòng mới */
+    /** Ghi theo lô; dòng đã có (source_movement_id trùng) giữ nguyên. @return số dòng hợp lệ đã ghi / bỏ qua vì trùng */
     int insertAll(List<InventoryFeedClient.Movement> rows) {
         List<Object[]> args = new ArrayList<>();
         for (InventoryFeedClient.Movement m : rows) {
@@ -143,8 +144,7 @@ public class StockMovementLoader {
             return 0;
         }
         // Không dùng INSERT IGNORE: IGNORE biến lỗi dữ liệu (số tràn cột, NULL...) thành cảnh báo và ghi số sai.
-        // ON DUPLICATE KEY không đổi gì → MySQL trả 1 cho dòng mới, 0 cho dòng đã có.
-        int[] counts = jdbc.batchUpdate("""
+        jdbc.batchUpdate("""
                 INSERT INTO fact_stock_movements (source_movement_id, movement_date, warehouse_id, product_id,
                        supplier_id, movement_type, ref_type, ref_id, qty, unit_cost, value)
                 VALUES (?, ?, ?, ?,
@@ -153,12 +153,6 @@ public class StockMovementLoader {
                         ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE source_movement_id = source_movement_id
                 """, args);
-        int inserted = 0;
-        for (int c : counts) {
-            if (c == 1) {
-                inserted++;
-            }
-        }
-        return inserted;
+        return args.size();
     }
 }

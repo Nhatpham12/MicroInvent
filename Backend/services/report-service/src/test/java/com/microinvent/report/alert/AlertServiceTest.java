@@ -196,6 +196,29 @@ class AlertServiceTest {
     }
 
     @Test
+    void alertWithNoRecipientStaysPending() {
+        // kho chưa gán ai đúng vai trò: không đánh dấu đã gửi, người được gán sau nhận ở lượt kế tiếp
+        when(inventory.alerts(anyInt(), anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(lowStock(5))));
+        when(notifications.create(any())).thenReturn(ApiResponse.ok(Map.of("created", 0, "recipients", 0)));
+
+        AlertService.RunResult r = service.runForCurrentTenant();
+
+        verify(notifications).create(any());
+        verify(states, never()).markSent(any(), any());
+        assertThat(r.sent()).isZero();
+    }
+
+    @Test
+    void resendWhereEveryoneAlreadyHasItIsMarkedSent() {
+        when(inventory.alerts(anyInt(), anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(lowStock(5))));
+        when(notifications.create(any())).thenReturn(ApiResponse.ok(Map.of("created", 0, "recipients", 2)));
+
+        service.runForCurrentTenant();
+
+        verify(states).markSent(lowStock(5).key(), RUN);
+    }
+
+    @Test
     void sendsAtMostMaxPerRun() {
         when(sales.alerts(anyInt(), anyInt())).thenReturn(ApiResponse.ok(List.of(debt(1), debt(2), debt(3))));
 

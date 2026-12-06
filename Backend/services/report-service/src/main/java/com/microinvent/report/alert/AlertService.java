@@ -124,13 +124,19 @@ public class AlertService {
                 .map(p -> p.candidate().productId()).filter(java.util.Objects::nonNull).toList());
         Instant deadline = clock.instant().plus(props.sendBudget());
         int sent = 0;
+        int noRecipient = 0;
         for (Pending p : toSend) {
             if (sent >= props.maxPerRun() || clock.instant().isAfter(deadline)) {
                 break; // phần còn lại vẫn ở trạng thái "chưa gửi", lượt sau gửi tiếp
             }
             AlertCandidate c = p.candidate();
             try {
-                notifications.create(request(c, names, p.dedupeKey()));
+                ApiResponse<Map<String, Integer>> res = notifications.create(request(c, names, p.dedupeKey()));
+                if (noRecipients(res)) {
+                    // kho chưa có ai đúng vai trò: giữ "chưa gửi" để người được gán sau nhận ở lượt kế tiếp
+                    noRecipient++;
+                    continue;
+                }
                 states.markSent(c.key(), runStart);
                 sent++;
             } catch (FeignException ex) {
@@ -150,11 +156,20 @@ public class AlertService {
             }
         }
 
+        if (noRecipient > 0) {
+            log.info("{} cảnh báo chưa có người nhận (kho chưa gán người đúng vai trò), lượt sau gửi lại", noRecipient);
+        }
         int cleared = 0;
         for (String source : found.keySet()) {
             cleared += states.clearNotSeen(source, runStart);
         }
         return new RunResult(total, sent, cleared, failed);
+    }
+
+    /** notification-service báo không có người nhận nào khớp. Bản cũ không trả "recipients" → coi như đã gửi. */
+    static boolean noRecipients(ApiResponse<Map<String, Integer>> res) {
+        Integer n = res == null || res.data() == null ? null : res.data().get("recipients");
+        return n != null && n == 0;
     }
 
     static boolean valid(AlertCandidate c) {
