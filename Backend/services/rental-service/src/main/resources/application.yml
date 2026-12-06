@@ -37,7 +37,7 @@ microinvent:
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
   internal:
-    # Bắt buộc đặt INTERNAL_API_KEY; thiếu thì service không khởi động.
+    # Bắt buộc đặt INTERNAL_API_KEY (report-service gọi /internal/alerts); profile dev có khóa mặc định.
     api-key: ${INTERNAL_API_KEY}
   clients:
     # Để trống = tìm qua Eureka (lb://<service>); đặt URL khi chạy không có Eureka.

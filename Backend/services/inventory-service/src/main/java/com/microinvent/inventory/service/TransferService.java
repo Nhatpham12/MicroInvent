@@ -50,8 +50,11 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 /**
@@ -90,12 +93,13 @@ public class TransferService {
     private final Clock clock;
     private final BigDecimal approvalThreshold;
     private final TransferOverdueSettings overdueSettings;
+    private final TransactionTemplate readOnlyTx;
 
     public TransferService(StockTransferRepository transfers, WarehouseRepository warehouses,
             StockBalanceRepository balances, StockItemRepository items, StockHoldRepository holds,
             StockMovementRepository movements, InternalStockService stock, CatalogClient catalog, OutboxWriter outbox,
             Clock clock, @Value("${microinvent.transfer.approval-threshold:0}") BigDecimal approvalThreshold,
-            TransferOverdueSettings overdueSettings) {
+            TransferOverdueSettings overdueSettings, PlatformTransactionManager txManager) {
         this.transfers = transfers;
         this.warehouses = warehouses;
         this.balances = balances;
@@ -108,14 +112,19 @@ public class TransferService {
         this.clock = clock;
         this.approvalThreshold = approvalThreshold;
         this.overdueSettings = overdueSettings;
+        this.readOnlyTx = new TransactionTemplate(txManager);
+        this.readOnlyTx.setReadOnly(true);
     }
 
     // ------------------------------------------------------------------ tra cứu
 
     /**
+     * Không mở transaction ở ngoài: đọc TRANSFER_OVERDUE_DAYS (có thể gọi identity) trước, rồi mới truy vấn trong
+     * transaction chỉ đọc – identity chậm không giữ connection DB. {@link #get} cũng vậy.
+     *
      * @param direction "out" / "in" so với kho đang làm việc (X-Warehouse-Id); null = cả hai chiều
      */
-    @Transactional(readOnly = true)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PageResponse<TransferView> list(String direction, StockTransfer.Status status, Integer warehouseId,
             Boolean overdue, LocalDate from, LocalDate to, Pageable pageable) {
         UserContext user = UserContextHolder.get();
@@ -140,24 +149,31 @@ public class TransferService {
         if (from != null && to != null && from.isAfter(to)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Ngày bắt đầu phải trước ngày kết thúc");
         }
-        Set<Integer> ids = user.warehouseIds().stream().map(Long::intValue).collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            ids = Set.of(-1); // tránh "IN ()" rỗng
-        }
-        Map<Integer, String> names = warehouseNames();
+        Set<Integer> mine = user.warehouseIds().stream().map(Long::intValue).collect(Collectors.toSet());
+        Set<Integer> ids = mine.isEmpty() ? Set.of(-1) : mine; // tránh "IN ()" rỗng
+        Integer fromFilter = fromWh;
+        Integer toFilter = toWh;
         LocalDate today = LocalDate.now(clock);
         LocalDateTime shippedBefore = shippedBefore();
-        var page = transfers.search(user.allWarehouses(), ids, fromWh, toWh, warehouseId, status, overdue,
-                today, shippedBefore, from == null ? null : from.atStartOfDay(),
-                to == null ? null : to.plusDays(1).atStartOfDay(), pageable);
-        return PageResponse.of(page.map(t -> TransferView.of(t, names, isOverdue(t, today, shippedBefore), false)));
+        return readOnlyTx.execute(tx -> {
+            Map<Integer, String> names = warehouseNames();
+            var page = transfers.search(user.allWarehouses(), ids, fromFilter, toFilter, warehouseId, status, overdue,
+                    today, shippedBefore, from == null ? null : from.atStartOfDay(),
+                    to == null ? null : to.plusDays(1).atStartOfDay(), pageable);
+            return PageResponse.of(page.map(t -> TransferView.of(t, names, isOverdue(t, today, shippedBefore),
+                    false)));
+        });
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public TransferView get(Integer id) {
-        StockTransfer t = transfers.findById(id).orElseThrow(TransferService::notFound);
-        checkRead(t);
-        return view(t);
+        LocalDate today = LocalDate.now(clock);
+        LocalDateTime shippedBefore = shippedBefore();
+        return readOnlyTx.execute(tx -> {
+            StockTransfer t = transfers.findById(id).orElseThrow(TransferService::notFound);
+            checkRead(t);
+            return TransferView.of(t, warehouseNames(), isOverdue(t, today, shippedBefore), true);
+        });
     }
 
     /** Dùng cho in biên bản (TransferPdfService). */
@@ -595,11 +611,19 @@ public class TransferService {
                         i.getUnitCost()));
                 units.values().forEach(u -> placeAt(u, from, StockItem.Status.AVAILABLE));
             }
-            default -> units.values().forEach(u -> {
-                // LOSS: hàng không còn ở kho nào – chỉ giảm "đang chuyển đến", serial ghi nhận mất
-                u.setStatus(StockItem.Status.LOST);
-                u.setWarehouseId(null);
-            });
+            default -> {
+                // LOSS: hàng không còn ở kho nào – chỉ giảm "đang chuyển đến", serial ghi nhận mất. Nhật ký ghi
+                // DAMAGED ở kho đích để lịch sử / báo cáo thấy phần hàng mất: qty_change = -số mất, qty_before /
+                // qty_after là qty_in_transit_in (tồn thực không đổi – giống markDamaged ghi theo qty_damaged).
+                StockMovement m = movement(i.getProductId(), to, StockMovement.Type.DAMAGED, t.getId(), -qty,
+                        d.getQtyInTransitIn() + qty, i.getUnitCost());
+                m.setStockItemId(units.size() == 1 ? units.values().iterator().next().getId() : null);
+                movements.save(m);
+                units.values().forEach(u -> {
+                    u.setStatus(StockItem.Status.LOST);
+                    u.setWarehouseId(null);
+                });
+            }
         }
     }
 
@@ -892,10 +916,16 @@ public class TransferService {
         }
     }
 
-    /** Cột DATE của MySQL nhận năm 1000–9999; ngoài khoảng đó là lỗi của client, không để rơi xuống DB. */
-    private static void checkDate(LocalDate d) {
+    /**
+     * Cột DATE của MySQL nhận năm 1000–9999; ngoài khoảng đó là lỗi của client, không để rơi xuống DB. Ngày đã qua
+     * thì phiếu quá hạn ngay khi xuất (cảnh báo TRANSFER_OVERDUE bắn ở lượt quét kế tiếp) nên cũng chặn.
+     */
+    private void checkDate(LocalDate d) {
         if (d != null && (d.getYear() < 1000 || d.getYear() > 9999)) {
             throw invalid("expectedDate", "Ngày không hợp lệ");
+        }
+        if (d != null && d.isBefore(LocalDate.now(clock))) {
+            throw invalid("expectedDate", "Ngày dự kiến đến không được trước hôm nay");
         }
     }
 
@@ -907,7 +937,7 @@ public class TransferService {
     /**
      * Cùng quy tắc với cảnh báo TRANSFER_OVERDUE của report-service: đang đi đường và đã qua ngày dự kiến; không
      * ghi ngày dự kiến thì xuất quá TRANSFER_OVERDUE_DAYS ngày. Điều kiện lọc {@code overdue} của
-     * {@link StockTransferRepository#search} phải giữ giống hệt.
+     * {@link StockTransferRepository#search} phải giữ giống hệt. {@code shippedBefore = null}: bỏ qua quy tắc số ngày.
      */
     static boolean isOverdue(StockTransfer t, LocalDate today, LocalDateTime shippedBefore) {
         if (t.getStatus() != StockTransfer.Status.IN_TRANSIT) {
@@ -916,13 +946,15 @@ public class TransferService {
         if (t.getExpectedDate() != null) {
             return t.getExpectedDate().isBefore(today);
         }
-        return t.getShippedAt() != null && t.getShippedAt().isBefore(shippedBefore);
+        return shippedBefore != null && t.getShippedAt() != null && t.getShippedAt().isBefore(shippedBefore);
     }
 
+    /**
+     * Kết quả của thao tác ghi (đang giữ khóa phiếu / tồn): không gọi identity. Thao tác duy nhất trả phiếu
+     * IN_TRANSIT là {@code ship} – phiếu vừa xuất, TRANSFER_OVERDUE_DAYS ≥ 1 nên chỉ có thể quá hạn theo ngày dự kiến.
+     */
     private TransferView view(StockTransfer t) {
-        boolean overdue = t.getStatus() == StockTransfer.Status.IN_TRANSIT
-                && isOverdue(t, LocalDate.now(clock), shippedBefore());
-        return TransferView.of(t, warehouseNames(), overdue, true);
+        return TransferView.of(t, warehouseNames(), isOverdue(t, LocalDate.now(clock), null), true);
     }
 
     private Map<Integer, String> warehouseNames() {
