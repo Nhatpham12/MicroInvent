@@ -18,6 +18,7 @@ import com.microinvent.common.event.EventTypes;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class AuditLogWriterTest {
@@ -31,7 +32,7 @@ class AuditLogWriterTest {
 
     @Test
     void writesAuditRowWithJsonBeforeAfter() {
-        when(jdbc.update(startsWith("INSERT IGNORE"), anyString())).thenReturn(1);
+        when(jdbc.update(startsWith("INSERT INTO processed_events"), anyString())).thenReturn(1);
         AuditPayload p = new AuditPayload(1L, "admin", 2L, "catalog-service", "UPDATE", "PRODUCT", "5",
                 Map.of("name", "A"), Map.of("name", "B"), "10.0.0.1");
 
@@ -47,17 +48,25 @@ class AuditLogWriterTest {
 
     @Test
     void skipsDuplicateEvent() {
-        when(jdbc.update(startsWith("INSERT IGNORE"), anyString())).thenReturn(0);
+        when(jdbc.update(startsWith("INSERT INTO processed_events"), anyString()))
+                .thenThrow(new DuplicateKeyException("dup"));
         assertThat(writer.write(event(Map.of("action", "X", "entity", "Y")))).isFalse();
         verify(jdbc, never()).update(startsWith("INSERT INTO audit_logs"), any(Object[].class));
     }
 
     @Test
     void rejectsPayloadWithoutAction() {
-        when(jdbc.update(startsWith("INSERT IGNORE"), eq("e"))).thenReturn(1);
+        when(jdbc.update(startsWith("INSERT INTO processed_events"), eq("e"))).thenReturn(1);
         DomainEvent e = new DomainEvent("e", EventTypes.AUDIT_LOG, "tigernet", "1", null, Map.of("entity", "Y"));
         assertThatThrownBy(() -> writer.write(e)).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("action");
+    }
+
+    @Test
+    void userIdOverflowIsRejectedNotWrapped() {
+        when(jdbc.update(startsWith("INSERT INTO processed_events"), anyString())).thenReturn(1);
+        assertThatThrownBy(() -> writer.write(event(Map.of("action", "X", "entity", "Y", "userId", 3_000_000_000L))))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

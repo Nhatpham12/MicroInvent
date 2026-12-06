@@ -38,7 +38,7 @@ public class ReadModelJobs {
         runner.forEachTenant("stock-movement-feed", Duration.ofMinutes(10), Duration.ofSeconds(10), tenant -> {
             int n = movements.loadForCurrentTenant();
             if (n > 0) {
-                log.info("Read model tenant {}: nạp {} biến động tồn", tenant, n);
+                log.info("Read model tenant {}: nạp {} biến động tồn mới", tenant, n);
             }
             int groups = events.backfillProductGroups();
             if (groups > 0) {

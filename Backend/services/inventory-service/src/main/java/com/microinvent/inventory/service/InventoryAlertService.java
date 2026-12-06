@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,7 +44,11 @@ public class InventoryAlertService {
     public List<AlertCandidate> collect(int holdWithinHours, int transferOverdueDays, int pendingHours) {
         Map<Integer, String> wh = dao.warehouseCodes();
         List<AlertCandidate> out = new ArrayList<>();
+        Set<Integer> active = dao.activeWarehouseIds();
         for (MinStockService.LowStockRow r : minStock.belowMin(true, List.of())) {
+            if (!active.contains(r.warehouseId())) {
+                continue; // kho tạm ngưng / đã đóng
+            }
             out.add(new AlertCandidate("LOW_STOCK", r.warehouseId(), "PRODUCT", r.productId(), r.productId(),
                     "Tồn dưới ngưỡng: " + P + " tại kho " + wh.get(r.warehouseId()),
                     "Khả dụng " + r.available() + ", ngưỡng tối thiểu " + r.minStock()
