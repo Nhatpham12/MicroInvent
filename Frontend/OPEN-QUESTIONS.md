@@ -1,6 +1,6 @@
 # Các điểm cần xác nhận cho PR giao diện vận hành
 
-Cập nhật lần cuối: 03/12/2026
+Cập nhật lần cuối: 06/12/2026
 
 Tài liệu này chỉ liệt kê các quy tắc và hợp đồng tích hợp còn mở liên quan đến những màn dự kiến đưa lên PR này. Dữ liệu và thao tác trong Frontend hiện là mẫu, không thay thế chính sách nghiệp vụ đã được phê duyệt.
 
@@ -13,9 +13,10 @@ Tài liệu này chỉ liệt kê các quy tắc và hợp đồng tích hợp c
 
 ### Chuyển kho
 
-- Cần xác nhận ngưỡng giá trị bỏ qua bước duyệt; đặc biệt giá trị `0` có nghĩa là tự duyệt mọi phiếu hay không.
-- Cần chốt vai trò được tạo, gửi duyệt, duyệt/từ chối, xuất chuyển và nhận hàng; bản mẫu chưa giới hạn thao tác theo quyền.
-- Với chênh lệch khi nhận, cần xác định loại thiếu/hỏng/thừa và cách xử lý (gửi bù, ghi nhận mất, trả về kho nguồn hoặc quy trình khác).
+- Cần xác nhận ngưỡng giá trị bỏ qua bước duyệt; bản mẫu đang hiểu ngưỡng `0` là tự duyệt mọi phiếu theo mô tả seed.
+- Cần chốt vai trò theo từng hành động. Bản mẫu hiện chỉ chặn duyệt/từ chối/xử lý sai lệch cho quản lý; các vai trò còn lại chưa được xác nhận.
+- Bản mẫu đã tách sai lệch thiếu/hỏng/thừa theo dòng và hỗ trợ gửi bù, ghi nhận mất/hỏng hoặc trả về kho nguồn; cần xác nhận đây là các cách xử lý nghiệp vụ chính thức.
+- Nhận serial ngoài danh sách chuyển được ghi thành sai lệch thừa; cần xác nhận quy tắc nhận serial và đối soát với API.
 
 ### Thuê / mượn
 
@@ -50,15 +51,14 @@ Tài liệu này chỉ liệt kê các quy tắc và hợp đồng tích hợp c
 
 ## Hợp đồng tích hợp, quyền và vận hành
 
-- **Vai trò và quyền:** cần xác nhận ma trận quyền theo vai trò/kho, mã backend cho “Bán hàng” (mock hiện dùng `SALES`) và quyền trên từng hành động trong các màn giữ hàng, chuyển kho, thuê/mượn, kho.
+- **Vai trò và quyền:** cần xác nhận ma trận quyền theo vai trò/kho, mã backend cho “Bán hàng” (mock hiện dùng `SALES`) và quyền trên từng hành động trong các màn giữ hàng, chuyển kho, thuê/mượn, kho. Đăng nhập và kiểm tra quyền hiện chỉ là demo frontend; không thay thế xác thực/phân quyền backend.
 - **Thông báo:** cần chốt loại sự kiện, đối tượng nhận theo vai trò/kho, API danh sách/đánh dấu đã đọc, thời gian lưu và WebSocket/STOMP destination. Trạng thái đọc hiện chỉ lưu trong phiên trình duyệt.
 - **Cấu hình:** các giá trị trên màn `/settings` là giá trị seed, chưa tải từ API `/api/v1/settings`. Cần xác nhận nguồn cấu hình, quyền đọc/cập nhật và cách báo lỗi trước khi bật chỉnh sửa. Các mặc định đang hiển thị gồm thời hạn giữ hàng, cảnh báo thuê/chuyển kho, ngưỡng duyệt, công nợ quá hạn và khóa đăng nhập.
-- **Audit log:** chưa có API đọc nhật ký trong OpenAPI hiện tại. Cần xác nhận API, quyền truy cập, bộ lọc, thời hạn lưu và chính sách che dữ liệu trước/sau/IP. Màn hiện chỉ dựng một phần hoạt động từ store mẫu.
-- **Sao lưu/khôi phục:** chưa thấy job/service/API thực thi hoặc truy vấn. Cần chốt phạm vi tenant/database, lịch và thời hạn lưu, vị trí/mã hóa, kiểm tra toàn vẹn, quyền/phê duyệt khôi phục, RPO/RTO và quy trình quay lui. Các thao tác tạo/khôi phục hiện bị khóa.
 - **API danh mục và tồn:** cần xác nhận nguồn tồn theo kho, quyền truy cập kho và hành vi khi API báo thiếu tồn/serial trùng; các màn thuộc PR này hiện chưa tích hợp dữ liệu server.
 
 ## Giới hạn hiện tại
 
 - Các màn trong PR dùng dữ liệu mẫu/local; trạng thái và thao tác không được lưu như nghiệp vụ thật sau khi tải lại.
-- Báo cáo, dashboard, thông báo, bảo hành, cấu hình, audit log và sao lưu/khôi phục chưa được nối API nghiệp vụ.
+- Phiên đăng nhập demo chỉ dùng `localStorage` để chặn điều hướng giao diện; người dùng có thể bỏ qua bằng công cụ trình duyệt, nên backend vẫn phải xác thực và kiểm tra quyền trên mọi API.
+- Báo cáo, dashboard, thông báo, bảo hành và cấu hình chưa được nối API nghiệp vụ. Audit log và backup không thuộc PR này; dùng màn API-backed trong PR riêng sau khi được merge.
 - Không dùng số liệu mẫu để ra quyết định kế toán, tồn kho, thanh toán hoặc khôi phục dữ liệu.

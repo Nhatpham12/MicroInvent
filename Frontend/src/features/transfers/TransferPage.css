@@ -73,6 +73,11 @@
   background: #fff;
 }
 
+.transfer-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .transfer-filter-card,
 .transfer-card {
   min-width: 0;
@@ -567,6 +572,28 @@
   background: #fef3f2;
 }
 
+.transfer-discrepancy-note p {
+  margin: 0 0 10px;
+}
+
+.transfer-discrepancy-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.transfer-discrepancy-row select {
+  min-height: 36px;
+  border: 1px solid #d7dce5;
+  border-radius: 6px;
+  padding: 0 9px;
+  color: #344054;
+  background: #fff;
+  font: inherit;
+}
+
 .transfer-received-note {
   color: #067647;
   background: #ecfdf3;
@@ -697,5 +724,9 @@
 
   .transfer-detail-actions .transfer-button {
     flex: 1;
+  }
+
+  .transfer-discrepancy-row {
+    grid-template-columns: 1fr;
   }
 }

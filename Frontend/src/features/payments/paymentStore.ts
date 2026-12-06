@@ -4,14 +4,10 @@ import { useExportStore } from '../exports/exportStore'
 import type { ExportSlip } from '../exports/exportStore'
 import { useReceiptStore } from '../receipts/receiptStore'
 import type { Receipt } from '../receipts/receiptStore'
-import { useRentalStore } from '../rentals/rentalStore'
-import type { RentalContract } from '../rentals/rentalStore'
-import { useSalesReturnStore } from '../sales-returns/salesReturnStore'
-import type { SalesReturnRecord } from '../sales-returns/salesReturnStore'
 
-export type PaymentReferenceType = 'RECEIPT' | 'EXPORT_SLIP' | 'RENTAL' | 'SALES_RETURN'
+export type PaymentReferenceType = 'RECEIPT' | 'EXPORT_SLIP'
 export type PaymentDirection = 'IN' | 'OUT'
-export type PaymentMethod = 'CASH' | 'BANK_TRANSFER'
+export type PaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'DEPOSIT_DEDUCT'
 
 export type PaymentRecord = {
   id: number
@@ -39,6 +35,9 @@ export type PaymentCandidate = {
   paidAmount: number
   outstanding: number
   dueDate: string | null
+  createdAt: string
+  depositAvailable: number
+  cashRefundAvailable: number
   actionable: boolean
   actionNote: string
 }
@@ -46,6 +45,7 @@ export type PaymentCandidate = {
 export type CreatePaymentInput = {
   refType: PaymentReferenceType
   refId: number
+  direction: PaymentDirection
   amount: number
   method: PaymentMethod
   bankRef: string
@@ -61,83 +61,85 @@ type PaymentStore = {
 export function getPaymentCandidates(
   receipts: Receipt[],
   exports: ExportSlip[],
-  rentals: RentalContract[],
-  salesReturns: SalesReturnRecord[],
   payments: PaymentRecord[],
 ): PaymentCandidate[] {
-  const refundPaidById = new Map<number, number>()
-  for (const payment of payments) {
-    if (payment.refType === 'SALES_RETURN') {
-      refundPaidById.set(payment.refId, (refundPaidById.get(payment.refId) ?? 0) + payment.amount)
-    }
-  }
-
   const candidates: PaymentCandidate[] = [
     ...receipts
-      .filter((receipt) => receipt.status === 'CONFIRMED')
-      .map((receipt) => ({
-        refType: 'RECEIPT' as const,
-        refId: receipt.id,
-        code: receipt.code,
-        direction: 'OUT' as const,
-        counterparty: receipt.supplierName || receipt.customerName || 'Đối tác',
-        totalAmount: receipt.totalAmount,
-        paidAmount: receipt.paidAmount,
-        outstanding: Math.max(0, receipt.totalAmount - receipt.paidAmount),
-        dueDate: null,
-        actionable: true,
-        actionNote: '',
-      })),
-    ...exports
-      .filter((slip) => slip.status !== 'CANCELLED')
-      .map((slip) => ({
-        refType: 'EXPORT_SLIP' as const,
-        refId: slip.id,
-        code: slip.code,
-        direction: 'IN' as const,
-        counterparty: slip.customerName || 'Khách hàng',
-        totalAmount: slip.totalAmount,
-        paidAmount: slip.paidAmount,
-        outstanding: Math.max(0, slip.totalAmount - slip.paidAmount),
-        dueDate: slip.dueDate || null,
-        actionable: true,
-        actionNote: '',
-      })),
-    ...rentals
-      .filter((contract) => contract.status !== 'CANCELLED')
-      .map((contract) => {
-        const totalAmount = contract.depositAmount + contract.totalRent + contract.penaltyAmount
-        return {
-          refType: 'RENTAL' as const,
-          refId: contract.id,
-          code: contract.code,
-          direction: 'IN' as const,
-          counterparty: contract.customerName,
-          totalAmount,
-          paidAmount: contract.paidAmount,
-          outstanding: Math.max(0, totalAmount - contract.paidAmount),
+      .filter((receipt) => receipt.sourceType === 'SUPPLIER' && receipt.status === 'CONFIRMED')
+      .flatMap((receipt) => {
+        const receiptPayments = payments.filter((payment) => payment.refType === 'RECEIPT' && payment.refId === receipt.id)
+        const refundedBySupplier = receiptPayments
+          .filter((payment) => payment.direction === 'IN')
+          .reduce((sum, payment) => sum + payment.amount, 0)
+        const totalPaidToSupplier = receipt.paidAmount + refundedBySupplier
+        const canPaySupplier = mockSessionUser.roles.some((role) => ['ADMIN', 'MANAGER', 'ACCOUNTANT'].includes(role))
+        const base = {
+          refType: 'RECEIPT' as const,
+          refId: receipt.id,
+          code: receipt.code,
+          counterparty: receipt.supplierName,
+          totalAmount: receipt.totalAmount,
+          paidAmount: receipt.paidAmount,
           dueDate: null,
-          actionable: false,
-          actionNote: 'Chờ xác nhận cách hạch toán tiền cọc và tiền thuê.',
+          createdAt: receipt.createdAt,
+          depositAvailable: 0,
+          cashRefundAvailable: 0,
         }
+        return [
+          {
+            ...base,
+            direction: 'OUT' as const,
+            outstanding: Math.max(0, receipt.totalAmount - receipt.paidAmount),
+            actionable: canPaySupplier,
+            actionNote: canPaySupplier ? '' : 'Chỉ kế toán, quản lý hoặc quản trị viên mới được chi tiền cho nhà cung cấp.',
+          },
+          {
+            ...base,
+            direction: 'IN' as const,
+            totalAmount: totalPaidToSupplier,
+            paidAmount: refundedBySupplier,
+            outstanding: receipt.paidAmount,
+            actionable: true,
+            actionNote: '',
+          },
+        ]
       }),
-    ...salesReturns
-      .filter((record) => record.status === 'COMPLETED')
-      .map((record) => {
-        const paidAmount = refundPaidById.get(record.id) ?? 0
-        return {
-          refType: 'SALES_RETURN' as const,
-          refId: record.id,
-          code: record.code,
-          direction: 'OUT' as const,
-          counterparty: 'Khách hàng đổi/trả',
-          totalAmount: record.refundAmount,
-          paidAmount,
-          outstanding: Math.max(0, record.refundAmount - paidAmount),
-          dueDate: null,
+    ...exports
+      .filter((slip) => slip.exportType === 'SALE')
+      .flatMap((slip) => {
+        const slipPayments = payments.filter((payment) => payment.refType === 'EXPORT_SLIP' && payment.refId === slip.id)
+        const depositCollected = slipPayments
+          .filter((payment) => payment.direction === 'IN' && payment.method === 'DEPOSIT_DEDUCT')
+          .reduce((sum, payment) => sum + payment.amount, 0)
+        const totalRefunded = slipPayments
+          .filter((payment) => payment.direction === 'OUT')
+          .reduce((sum, payment) => sum + payment.amount, 0)
+        const cashRefundAvailable = Math.max(0, slip.paidAmount)
+        const base = {
+          refType: 'EXPORT_SLIP' as const,
+          refId: slip.id,
+          code: slip.code,
+          counterparty: slip.customerName || 'Khách hàng',
+          totalAmount: slip.totalAmount,
+          paidAmount: slip.paidAmount,
+          dueDate: slip.dueDate || null,
+          createdAt: slip.createdAt,
+          depositAvailable: Math.max(0, slip.depositAmount - depositCollected - totalRefunded),
+          cashRefundAvailable,
           actionable: true,
           actionNote: '',
         }
+        const payable = ['CONFIRMED', 'EXPORTED'].includes(slip.status)
+          ? [{ ...base, direction: 'IN' as const, outstanding: Math.max(0, slip.totalAmount - slip.paidAmount) }]
+          : []
+        const refundable = cashRefundAvailable > 0
+          ? [{
+              ...base,
+              direction: 'OUT' as const,
+              outstanding: cashRefundAvailable,
+            }]
+          : []
+        return [...payable, ...refundable]
       }),
   ]
 
@@ -153,32 +155,53 @@ function readCurrentCandidates(payments: PaymentRecord[]) {
   return getPaymentCandidates(
     useReceiptStore.getState().receipts,
     useExportStore.getState().slips,
-    useRentalStore.getState().contracts,
-    useSalesReturnStore.getState().returns,
     payments,
   )
+}
+
+export function getPaymentLimit(candidate: PaymentCandidate, method: PaymentMethod) {
+  if (candidate.refType === 'EXPORT_SLIP') {
+    if (candidate.direction === 'IN' && method === 'DEPOSIT_DEDUCT') {
+      return Math.min(candidate.outstanding, candidate.depositAvailable)
+    }
+    if (candidate.direction === 'OUT') {
+      return method === 'DEPOSIT_DEDUCT' ? 0 : candidate.cashRefundAvailable
+    }
+    return candidate.outstanding
+  }
+  return method === 'DEPOSIT_DEDUCT' ? 0 : candidate.outstanding
 }
 
 export const usePaymentStore = create<PaymentStore>((set, get) => ({
   payments: [],
   create: (input) => {
     const candidate = readCurrentCandidates(get().payments)
-      .find((item) => item.refType === input.refType && item.refId === input.refId)
+      .find((item) => item.refType === input.refType && item.refId === input.refId && item.direction === input.direction)
     if (!candidate) return { record: null, error: 'Không tìm thấy khoản phải thu/chi còn số dư.' }
     if (!candidate.actionable) return { record: null, error: candidate.actionNote }
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
       return { record: null, error: 'Số tiền phải lớn hơn 0.' }
     }
-    if (input.amount > candidate.outstanding) {
-      return { record: null, error: `Số tiền vượt số dư còn lại ${candidate.outstanding.toLocaleString('vi-VN')} đ.` }
+    const paymentLimit = getPaymentLimit(candidate, input.method)
+    if (paymentLimit <= 0 || input.amount > paymentLimit) {
+      return { record: null, error: `Số tiền vượt giới hạn ${paymentLimit.toLocaleString('vi-VN')} đ cho hình thức thanh toán này.` }
     }
     const paidAt = new Date(input.paidAt)
     if (!Number.isFinite(paidAt.getTime())) return { record: null, error: 'Ngày thanh toán không hợp lệ.' }
+    const now = new Date()
+    if (paidAt.getTime() > now.getTime() + 5 * 60_000) {
+      return { record: null, error: 'Ngày thanh toán không được quá 5 phút trong tương lai.' }
+    }
+    if (paidAt.getTime() < new Date(candidate.createdAt).getTime()) {
+      return { record: null, error: 'Ngày thanh toán không được trước ngày lập chứng từ.' }
+    }
+    if (input.method === 'DEPOSIT_DEDUCT' && candidate.refType !== 'EXPORT_SLIP') {
+      return { record: null, error: 'Chỉ phiếu xuất mới hỗ trợ trừ cọc.' }
+    }
     if (input.method === 'BANK_TRANSFER' && !input.bankRef.trim()) {
       return { record: null, error: 'Vui lòng nhập mã tham chiếu chuyển khoản.' }
     }
 
-    const now = new Date()
     const id = Math.max(0, ...get().payments.map((payment) => payment.id)) + 1
     const record: PaymentRecord = {
       ...input,
@@ -197,7 +220,7 @@ export const usePaymentStore = create<PaymentStore>((set, get) => ({
       useReceiptStore.setState((state) => ({
         receipts: state.receipts.map((receipt) => {
           if (receipt.id !== input.refId) return receipt
-          const paidAmount = receipt.paidAmount + input.amount
+          const paidAmount = Math.max(0, receipt.paidAmount + (input.direction === 'OUT' ? input.amount : -input.amount))
           return { ...receipt, paidAmount, paymentStatus: paymentStatus(paidAmount, receipt.totalAmount) }
         }),
       }))
@@ -205,7 +228,7 @@ export const usePaymentStore = create<PaymentStore>((set, get) => ({
       useExportStore.setState((state) => ({
         slips: state.slips.map((slip) => {
           if (slip.id !== input.refId) return slip
-          const paidAmount = slip.paidAmount + input.amount
+          const paidAmount = Math.max(0, slip.paidAmount + (input.direction === 'IN' ? input.amount : -input.amount))
           return { ...slip, paidAmount, paymentStatus: paymentStatus(paidAmount, slip.totalAmount) }
         }),
       }))
@@ -220,8 +243,6 @@ export function paymentReferenceLabel(refType: PaymentReferenceType) {
   return {
     RECEIPT: 'Phiếu nhập',
     EXPORT_SLIP: 'Phiếu xuất',
-    RENTAL: 'Thuê / mượn',
-    SALES_RETURN: 'Đổi / trả hàng',
   }[refType]
 }
 
@@ -230,5 +251,7 @@ export function paymentDirectionLabel(direction: PaymentDirection) {
 }
 
 export function paymentMethodLabel(method: PaymentMethod) {
-  return method === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'
+  if (method === 'CASH') return 'Tiền mặt'
+  if (method === 'DEPOSIT_DEDUCT') return 'Trừ cọc'
+  return 'Chuyển khoản'
 }

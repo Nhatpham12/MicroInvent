@@ -15,7 +15,6 @@ import type {
   SalesReturnCondition,
   SalesReturnLine,
   SalesReturnRecord,
-  SalesReturnType,
 } from './salesReturnStore'
 import './SalesReturnPage.css'
 
@@ -59,12 +58,7 @@ function SalesReturnPage() {
   const [formError, setFormError] = useState('')
   const [sourceSlipId, setSourceSlipId] = useState('')
   const [returnWarehouseId, setReturnWarehouseId] = useState(1)
-  const [returnType, setReturnType] = useState<SalesReturnType>('RETURN')
   const [reason, setReason] = useState('')
-  const [feeRate, setFeeRate] = useState('0')
-  const [feeAmount, setFeeAmount] = useState('0')
-  const [refundAmount, setRefundAmount] = useState('0')
-  const [newExportSlipId, setNewExportSlipId] = useState('')
   const [lineDrafts, setLineDrafts] = useState<Record<number, ReturnLineDraft>>({})
 
   const sourceSlip = exportSlips.find((slip) => slip.id === Number(sourceSlipId))
@@ -105,12 +99,7 @@ function SalesReturnPage() {
     setFormError('')
     setSourceSlipId(firstSlip ? String(firstSlip.id) : '')
     setReturnWarehouseId(firstSlip?.warehouseId ?? 1)
-    setReturnType('RETURN')
     setReason('')
-    setFeeRate('0')
-    setFeeAmount('0')
-    setRefundAmount('0')
-    setNewExportSlipId('')
     initializeLines(firstSlip)
     setCreating(true)
   }
@@ -129,18 +118,10 @@ function SalesReturnPage() {
       setFormError('Chỉ có thể chọn phiếu xuất đã giao hàng.')
       return
     }
-    const feeRateValue = Number(feeRate)
-    const feeAmountValue = Number(feeAmount)
-    const refundAmountValue = Number(refundAmount)
     if (!reason.trim()) {
       setFormError('Vui lòng nhập lý do đổi/trả.')
       return
     }
-    if ([feeRateValue, feeAmountValue, refundAmountValue].some((value) => !Number.isFinite(value) || value < 0)) {
-      setFormError('Phí và tiền hoàn phải là số không âm hợp lệ.')
-      return
-    }
-
     const lines: SalesReturnLine[] = sourceSlip.lines.flatMap((line, index) => {
       const draft = lineDrafts[index]
       const qty = Number(draft?.qty)
@@ -165,12 +146,12 @@ function SalesReturnPage() {
     const input: CreateSalesReturnInput = {
       exportSlipId: sourceSlip.id,
       returnWarehouseId,
-      returnType,
+      returnType: 'RETURN',
       daysSinceDelivery: deliveryDays(sourceSlip),
-      feeRate: feeRateValue,
-      feeAmount: feeAmountValue,
-      refundAmount: refundAmountValue,
-      newExportSlipId: newExportSlipId ? Number(newExportSlipId) : null,
+      feeRate: 0,
+      feeAmount: 0,
+      refundAmount: 0,
+      newExportSlipId: null,
       reason: reason.trim(),
       lines,
     }
@@ -336,7 +317,7 @@ function SalesReturnPage() {
             <section aria-labelledby="sales-return-create-title" aria-modal="true" className="sales-return-modal" role="dialog">
               <header className="sales-return-modal-header">
                 <div>
-                  <h2 id="sales-return-create-title">Tạo phiếu đổi / trả</h2>
+                  <h2 id="sales-return-create-title">Tạo phiếu trả hàng</h2>
                   <p>Chọn phiếu xuất đã giao và khai báo sản phẩm khách trả.</p>
                 </div>
                 <button aria-label="Đóng" className="sales-return-close-button" onClick={() => setCreating(false)} type="button">×</button>
@@ -349,14 +330,6 @@ function SalesReturnPage() {
                     {sourceSlips.map((slip) => (
                       <option key={slip.id} value={slip.id}>{slip.code} — {slip.customerName}</option>
                     ))}
-                  </select>
-                </label>
-                <label>
-                  <span>Loại phiếu <b>*</b></span>
-                  <select onChange={(event) => setReturnType(event.target.value as SalesReturnType)} value={returnType}>
-                    <option value="RETURN">Trả hàng</option>
-                    <option value="EXCHANGE_HIGHER_EQUAL">Đổi hàng giá trị bằng/cao hơn</option>
-                    <option value="EXCHANGE_LOWER">Đổi hàng giá trị thấp hơn</option>
                   </select>
                 </label>
                 <label>
@@ -375,16 +348,6 @@ function SalesReturnPage() {
                   <span>Số ngày từ khi giao</span>
                   <input readOnly value={sourceSlip ? deliveryDays(sourceSlip) : ''} />
                 </label>
-                <label>
-                  <span>Phiếu xuất hàng đổi</span>
-                  <select onChange={(event) => setNewExportSlipId(event.target.value)} value={newExportSlipId}>
-                    <option value="">Chưa liên kết</option>
-                    {exportSlips.filter((slip) => slip.id !== sourceSlip?.id && slip.status !== 'CANCELLED').map((slip) => (
-                      <option key={slip.id} value={slip.id}>{slip.code}</option>
-                    ))}
-                  </select>
-                </label>
-
                 <div className="sales-return-lines sales-return-form-full">
                   <div className="sales-return-lines-heading">
                     <div><h3>Sản phẩm khách trả</h3><p>Chỉ ghi nhận hàng có trong phiếu xuất gốc và chưa trả trước đó.</p></div>
@@ -445,22 +408,8 @@ function SalesReturnPage() {
                   {!sourceSlip && <p className="sales-return-empty-source">Chọn phiếu xuất gốc để xem sản phẩm.</p>}
                 </div>
 
-                <div className="sales-return-financials sales-return-form-full">
-                  <label>
-                    <span>Tỷ lệ phí (%)</span>
-                    <input min="0" onChange={(event) => setFeeRate(event.target.value)} step="0.01" type="number" value={feeRate} />
-                  </label>
-                  <label>
-                    <span>Phí đổi/trả</span>
-                    <input min="0" onChange={(event) => setFeeAmount(event.target.value)} step="0.01" type="number" value={feeAmount} />
-                  </label>
-                  <label>
-                    <span>Tiền hoàn</span>
-                    <input min="0" onChange={(event) => setRefundAmount(event.target.value)} step="0.01" type="number" value={refundAmount} />
-                  </label>
-                </div>
                 <p className="sales-return-policy-note sales-return-form-full">
-                  Phí và tiền hoàn đang nhập thủ công; chưa tự tính hoặc ghi nhận giao dịch thanh toán vì chính sách đổi/trả chưa được xác nhận.
+                  Chưa ghi nhận phí hoặc tiền hoàn cho đến khi chính sách đổi/trả được xác nhận. Luồng đổi hàng chưa hỗ trợ tạo phiếu xuất mới.
                 </p>
                 <label className="sales-return-form-full">
                   <span>Lý do đổi / trả <b>*</b></span>

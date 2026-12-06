@@ -1,6 +1,6 @@
 // Runtime validation coverage for manual inventory holds.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { holdProducts, holdWarehouses, useHoldStore } from './holdStore'
+import { holdAvailable, holdProducts, holdWarehouses, useHoldStore } from './holdStore'
 
 describe('manual inventory holds', () => {
   beforeEach(() => {
@@ -12,8 +12,8 @@ describe('manual inventory holds', () => {
   })
 
   it('creates a manual hold and releases it', () => {
-    const product = holdProducts.find((item) => !item.hasSerial && item.stockAvailable > 0)
-    const warehouse = holdWarehouses[0]
+    const warehouse = holdWarehouses.find((item) => item.id === 3)
+    const product = holdProducts.find((item) => !item.hasSerial && holdAvailable([], item.id, warehouse?.id ?? 0) > 0)
     expect(product).toBeDefined()
     expect(warehouse).toBeDefined()
     if (!product || !warehouse) throw new Error('Sample product and warehouse data are required.')
@@ -43,8 +43,8 @@ describe('manual inventory holds', () => {
   })
 
   it('rejects a hold that exceeds available stock', () => {
-    const product = holdProducts.find((item) => !item.hasSerial && item.stockAvailable > 0)
-    const warehouse = holdWarehouses[0]
+    const warehouse = holdWarehouses.find((item) => item.id === 3)
+    const product = holdProducts.find((item) => !item.hasSerial && holdAvailable([], item.id, warehouse?.id ?? 0) > 0)
     expect(product).toBeDefined()
     expect(warehouse).toBeDefined()
     if (!product || !warehouse) throw new Error('Sample product and warehouse data are required.')
@@ -52,7 +52,7 @@ describe('manual inventory holds', () => {
     const result = useHoldStore.getState().create({
       productId: product.id,
       warehouseId: warehouse.id,
-      qty: product.stockAvailable + 1,
+      qty: holdAvailable([], product.id, warehouse.id) + 1,
       serials: [],
       customerId: null,
       customerName: '',
@@ -60,6 +60,22 @@ describe('manual inventory holds', () => {
     })
 
     expect(result.error).toContain('tồn khả dụng')
+    expect(useHoldStore.getState().holds).toHaveLength(0)
+  })
+
+  it('blocks new holds in a warehouse locked for stocktake', () => {
+    const product = holdProducts[0]
+    const result = useHoldStore.getState().create({
+      productId: product.id,
+      warehouseId: 2,
+      qty: 1,
+      serials: product.hasSerial ? ['SN-LOCKED'] : [],
+      customerId: null,
+      customerName: '',
+      expiresAt: null,
+    })
+
+    expect(result.error).toContain('đang khóa')
     expect(useHoldStore.getState().holds).toHaveLength(0)
   })
 })

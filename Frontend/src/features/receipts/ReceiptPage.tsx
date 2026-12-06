@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
+import { useStocktakeStore } from '../stocktakes/stocktakeStore'
 import {
   receiptPartners,
   receiptProducts,
@@ -222,6 +223,11 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
   const setStatus = useReceiptStore((state) => state.setStatus)
   const [sourceType, setSourceType] = useState<ReceiptSourceType>(receipt?.sourceType ?? 'SUPPLIER')
   const [warehouseId, setWarehouseId] = useState(String(receipt?.warehouseId ?? ''))
+  const warehouseLock = useStocktakeStore((state) => state.stocktakes.find((item) =>
+    item.warehouseId === Number(warehouseId) &&
+    item.lockTransactions &&
+    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
+  ))
   const [supplierId, setSupplierId] = useState(String(receipt?.supplierId ?? ''))
   const [customerId, setCustomerId] = useState(String(receipt?.customerId ?? ''))
   const [receiptDate, setReceiptDate] = useState(receipt?.receiptDate ?? currentLocalDateTime())
@@ -268,6 +274,10 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
     }
     if (!warehouseId) {
       setFeedback('Vui lòng chọn kho nhận.')
+      return
+    }
+    if (warehouseLock) {
+      setFeedback('Kho đang khóa giao dịch để kiểm kê.')
       return
     }
     if (sourceType === 'SUPPLIER' && !supplierId) {
@@ -351,12 +361,27 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
 
     let savedReceipt: Receipt
     if (receipt) {
-      update(receipt.id, input)
+      const updateError = update(receipt.id, input)
+      if (updateError) {
+        setFeedback(updateError)
+        return
+      }
       savedReceipt = { ...receipt, ...input, subtotal, vatAmount, totalAmount: subtotal + vatAmount }
     } else {
-      savedReceipt = create(input)
+      const result = create(input)
+      if (result.error || !result.record) {
+        setFeedback(result.error ?? 'Không thể tạo phiếu nhập.')
+        return
+      }
+      savedReceipt = result.record
     }
-    if (confirmAfterSave) setStatus(savedReceipt.id, 'CONFIRMED')
+    if (confirmAfterSave) {
+      const statusError = setStatus(savedReceipt.id, 'CONFIRMED')
+      if (statusError) {
+        setFeedback(statusError)
+        return
+      }
+    }
     navigate(`/receipts/${savedReceipt.id}`)
   }
 
@@ -378,6 +403,7 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
         </div>
 
         <form className="receipt-form" onSubmit={save}>
+          {warehouseLock && <p className="receipt-edit-warning" role="alert">Kho đang khóa giao dịch để kiểm kê.</p>}
           {receipt?.status === 'CONFIRMED' && (
             <div className="receipt-edit-warning" role="note">
               Sửa phiếu đã xác nhận sẽ điều chỉnh lại tồn kho. Bạn sẽ được hỏi xác nhận trước khi lưu.
@@ -521,8 +547,8 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
           {feedback && <div className="receipt-feedback" role="alert">{feedback}</div>}
           <div className="receipt-form-actions">
             <Link className="receipt-button receipt-button-secondary" to="/receipts">Hủy</Link>
-            <button className="receipt-button receipt-button-secondary" type="submit" value="draft">{receipt?.status === 'CONFIRMED' ? 'Lưu thay đổi' : 'Lưu nháp'}</button>
-            {receipt?.status !== 'CONFIRMED' && <button className="receipt-button receipt-button-primary" type="submit" value="confirm">Xác nhận nhập</button>}
+            <button className="receipt-button receipt-button-secondary" disabled={Boolean(warehouseLock)} type="submit" value="draft">{receipt?.status === 'CONFIRMED' ? 'Lưu thay đổi' : 'Lưu nháp'}</button>
+            {receipt?.status !== 'CONFIRMED' && <button className="receipt-button receipt-button-primary" disabled={Boolean(warehouseLock)} type="submit" value="confirm">Xác nhận nhập</button>}
           </div>
         </form>
       </div>
@@ -545,6 +571,11 @@ function createEmptyLine(): ReceiptLine {
 
 function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
   const setStatus = useReceiptStore((state) => state.setStatus)
+  const warehouseLocked = useStocktakeStore((state) => state.stocktakes.some((item) =>
+    item.warehouseId === receipt.warehouseId &&
+    item.lockTransactions &&
+    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
+  ))
   const navigate = useNavigate()
   const confirmed = receipt.status === 'CONFIRMED'
   const cancelled = receipt.status === 'CANCELLED'
@@ -572,11 +603,12 @@ function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
             {!cancelled && (
               <>
                 <button className="receipt-button receipt-button-secondary" disabled={!canEditOrCancel} onClick={() => navigate(`/receipts/${receipt.id}/edit`)} title={canEditOrCancel ? undefined : 'Phiếu đã có thanh toán; cần hoàn tiền trước khi chỉnh sửa.'} type="button">Sửa</button>
-                {!confirmed && <button className="receipt-button receipt-button-primary" onClick={() => {
+                {!confirmed && <button className="receipt-button receipt-button-primary" disabled={warehouseLocked} onClick={() => {
                   if (window.confirm('Xác nhận nhập kho? Hành động này sẽ cập nhật tồn kho.')) {
-                    setStatus(receipt.id, 'CONFIRMED')
+                    const error = setStatus(receipt.id, 'CONFIRMED')
+                    if (error) window.alert(error)
                   }
-                }} type="button">Xác nhận nhập</button>}
+                }} title={warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : undefined} type="button">Xác nhận nhập</button>}
               </>
             )}
           </div>

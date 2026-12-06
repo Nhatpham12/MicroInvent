@@ -249,7 +249,7 @@ function overdueDays(dueDate: string, returnDate: string) {
 type RentalStore = {
   contracts: RentalContract[]
   returns: RentalReturn[]
-  create: (input: CreateRentalInput) => RentalContract
+  create: (input: CreateRentalInput) => { contract: RentalContract | null; error: string | null }
   processReturn: (input: RentalReturnInput) => string | null
   cancel: (id: number) => string | null
   refreshStatuses: () => void
@@ -259,8 +259,42 @@ export const useRentalStore = create<RentalStore>((set, get) => ({
   contracts: initialContracts,
   returns: [],
   create: (input) => {
+    const activeSerials = new Set(get().contracts
+      .filter((contract) => !['RETURNED', 'CANCELLED'].includes(getStatus(contract)))
+      .flatMap((contract) => contract.items.flatMap((item) =>
+        item.serials
+          .filter((serial) => !item.returnedSerials.some((returned) => normalizeSerial(returned) === normalizeSerial(serial)))
+          .map(normalizeSerial),
+      )))
+    const requestedSerials = new Set<string>()
+    const normalizedItems: CreateRentalItemInput[] = []
+    for (const item of input.items) {
+      const product = products.find((candidate) => candidate.id === item.productId)
+      if (!product || !Number.isInteger(item.qty) || item.qty < 1 ||
+        !Number.isFinite(item.dailyRate) || item.dailyRate < 0) {
+        return { contract: null, error: 'Sản phẩm, số lượng hoặc đơn giá thuê không hợp lệ.' }
+      }
+      const serials = item.serials.map((serial) => serial.trim()).filter(Boolean)
+      if ((product.hasSerial && serials.length !== item.qty) || (!product.hasSerial && serials.length > 0)) {
+        return { contract: null, error: 'Số serial phải khớp số lượng; sản phẩm không quản lý serial không được nhập serial.' }
+      }
+      for (const serial of serials) {
+        const normalized = normalizeSerial(serial)
+        if (requestedSerials.has(normalized)) {
+          return { contract: null, error: 'Không thể dùng trùng serial trong cùng hợp đồng.' }
+        }
+        if (activeSerials.has(normalized)) {
+          return { contract: null, error: `Serial ${serial} đang được giữ trong hợp đồng khác.` }
+        }
+        requestedSerials.add(normalized)
+      }
+      normalizedItems.push({ ...item, serials })
+    }
+    if (normalizedItems.length === 0) {
+      return { contract: null, error: 'Hợp đồng cần ít nhất một sản phẩm.' }
+    }
     const id = Math.max(0, ...get().contracts.map((contract) => contract.id)) + 1
-    const items = input.items.map((item, index): RentalItem => {
+    const items = normalizedItems.map((item, index): RentalItem => {
       const product = products.find((candidate) => candidate.id === item.productId)
       if (!product) throw new Error(`Unknown rental product id: ${item.productId}`)
       return {
@@ -300,7 +334,7 @@ export const useRentalStore = create<RentalStore>((set, get) => ({
       items,
     }
     set((state) => ({ contracts: [contract, ...state.contracts] }))
-    return contract
+    return { contract, error: null }
   },
   processReturn: (input) => {
     const contract = get().contracts.find((item) => item.id === input.contractId)
@@ -336,9 +370,12 @@ export const useRentalStore = create<RentalStore>((set, get) => ({
       }
       if (item.hasSerial) {
         if (returned.serials.length !== returned.qty) return 'Số serial trả phải khớp với số lượng trả.'
-        const remainingSerials = new Set(item.serials.filter((serial) => !item.returnedSerials.includes(serial)))
-        if (returned.serials.some((serial) => !remainingSerials.has(serial)) ||
-          new Set(returned.serials).size !== returned.serials.length) {
+        const remainingSerials = new Set(item.serials
+          .filter((serial) => !item.returnedSerials.some((returnedSerial) => normalizeSerial(returnedSerial) === normalizeSerial(serial)))
+          .map(normalizeSerial))
+        const normalizedReturned = returned.serials.map((serial) => normalizeSerial(serial))
+        if (normalizedReturned.some((serial) => !remainingSerials.has(serial)) ||
+          new Set(normalizedReturned).size !== normalizedReturned.length) {
           return 'Serial trả không thuộc hợp đồng hoặc đã được trả trước đó.'
         }
       } else if (returned.serials.length) {
@@ -462,4 +499,8 @@ export function rentalRemainingQty(item: RentalItem) {
 
 export function rentalOverdueDays(dueDate: string, returnDate = localDate()) {
   return overdueDays(dueDate, returnDate)
+}
+
+function normalizeSerial(serial: string) {
+  return serial.trim().toLocaleLowerCase('en-US')
 }

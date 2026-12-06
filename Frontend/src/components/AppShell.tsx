@@ -1,6 +1,7 @@
-import { NavLink } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { mockSessionUser } from '../features/auth/mockSession'
+import { clearMockSession, hasMockRole } from '../features/auth/mockAuth'
 import { useNotificationStore } from '../features/notifications/notificationStore'
 import './AppShell.css'
 
@@ -18,13 +19,11 @@ const navigation = [
   { label: 'Thuê / mượn', icon: '◷', to: '/rentals', enabled: true },
   { label: 'Đổi / trả hàng', icon: '↔', to: '/sales-returns', enabled: true },
   { label: 'Kiểm kê', icon: '☷', to: '/stocktakes', enabled: true },
-  { label: 'Thanh toán & công nợ', icon: '₫', to: '/payments', enabled: true },
+  { label: 'Thanh toán & công nợ', icon: '₫', to: '/payments', enabled: true, roles: ['ADMIN', 'MANAGER', 'ACCOUNTANT'] },
   { label: 'Báo cáo', icon: '▥', to: '/reports', enabled: true },
   { label: 'Bảo hành', icon: '◉', to: '/warranties', enabled: true },
-  { label: 'Cấu hình', icon: '⚙', to: '/settings', enabled: true },
-  { label: 'Nhật ký thao tác', icon: '≡', to: '/audit-log', enabled: true },
-  { label: 'Sao lưu & khôi phục', icon: '⟳', to: '/backups', enabled: true },
-  { label: 'Người dùng & quyền', icon: '♙', to: '/admin/users', enabled: true },
+  { label: 'Cấu hình', icon: '⚙', to: '/settings', enabled: true, roles: ['ADMIN', 'MANAGER'] },
+  { label: 'Người dùng & quyền', icon: '♙', to: '/admin/users', enabled: true, roles: ['ADMIN'] },
 ]
 
 type AppShellProps = {
@@ -33,9 +32,11 @@ type AppShellProps = {
 }
 
 export function AppShell({ activePath, children }: AppShellProps) {
+  const navigate = useNavigate()
   const unreadCount = useNotificationStore((state) =>
     state.notifications.filter((notification) => !notification.read).length,
   )
+  const visibleNavigation = navigation.filter((item) => !item.roles || hasMockRole(item.roles))
 
   return (
     <div className="app-shell">
@@ -65,12 +66,16 @@ export function AppShell({ activePath, children }: AppShellProps) {
             <span className="profile-name">{mockSessionUser.displayName}</span>
             <span className="profile-chevron">⌄</span>
           </button>
+          <button className="logout-button" onClick={() => {
+            clearMockSession()
+            navigate('/login', { replace: true })
+          }} type="button">Đăng xuất</button>
         </div>
       </header>
 
       <aside className="app-sidebar" aria-label="Điều hướng chính">
         <nav className="sidebar-nav">
-          {navigation.map((item) => {
+          {visibleNavigation.map((item) => {
             const active = activePath === item.to || activePath.startsWith(`${item.to}/`)
             const content = (
               <>

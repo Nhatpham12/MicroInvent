@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
+import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {
   transferProducts,
@@ -11,6 +12,7 @@ import {
 import type {
   CreateTransferInput,
   TransferLineInput,
+  TransferDiscrepancyResolution,
   TransferSlip,
 } from './transferStore'
 import './TransferPage.css'
@@ -49,12 +51,17 @@ function TransferPage() {
   const activeWarehouses = warehouseRecords.filter((warehouse) => warehouse.status === 'ACTIVE')
   const defaultWarehouseId = warehouseRecords.find((warehouse) => warehouse.isDefault && warehouse.status === 'ACTIVE')?.id ??
     activeWarehouses[0]?.id ?? 0
-  const secondWarehouseId = activeWarehouses.find((warehouse) => warehouse.id !== defaultWarehouseId)?.id ?? defaultWarehouseId
+  const secondWarehouseId = activeWarehouses.find((warehouse) =>
+    warehouse.id !== defaultWarehouseId && !getWarehouseTransactionLock(warehouse.id),
+  )?.id ?? activeWarehouses.find((warehouse) => warehouse.id !== defaultWarehouseId)?.id ?? defaultWarehouseId
   const create = useTransferStore((state) => state.create)
+  const update = useTransferStore((state) => state.update)
   const submit = useTransferStore((state) => state.submit)
   const approve = useTransferStore((state) => state.approve)
+  const reject = useTransferStore((state) => state.reject)
   const ship = useTransferStore((state) => state.ship)
   const receive = useTransferStore((state) => state.receive)
+  const resolveDiscrepancy = useTransferStore((state) => state.resolveDiscrepancy)
   const completeReceived = useTransferStore((state) => state.completeReceived)
   const completeDiscrepancy = useTransferStore((state) => state.completeDiscrepancy)
   const cancel = useTransferStore((state) => state.cancel)
@@ -63,6 +70,7 @@ function TransferPage() {
   const [toFilter, setToFilter] = useState('')
   const [tab, setTab] = useState<TransferTab>('ALL')
   const [creating, setCreating] = useState(false)
+  const [editingId, setEditingId] = useState<number | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [feedback, setFeedback] = useState('')
   const [formError, setFormError] = useState('')
@@ -76,9 +84,18 @@ function TransferPage() {
   const [note, setNote] = useState('')
   const [draftLines, setDraftLines] = useState<TransferLineDraft[]>([])
   const [shippingTracking, setShippingTracking] = useState('')
-  const [receivedDraft, setReceivedDraft] = useState<Record<number, { qty: string; serials: string }>>({})
+  const [receivedDraft, setReceivedDraft] = useState<Record<number, {
+    qty: string
+    serials: string
+    damagedQty: string
+    damagedSerials: string
+  }>>({})
 
   const selected = selectedId === null ? undefined : transfers.find((item) => item.id === selectedId)
+  const selectedLocked = selected
+    ? Boolean(getWarehouseTransactionLock(selected.fromWarehouseId) || getWarehouseTransactionLock(selected.toWarehouseId))
+    : false
+  const formLocked = Boolean(getWarehouseTransactionLock(fromWarehouseId) || getWarehouseTransactionLock(toWarehouseId))
   const sourceProducts = useMemo(() => transferProducts(fromWarehouseId), [fromWarehouseId])
 
   const rows = useMemo(() => {
@@ -107,6 +124,7 @@ function TransferPage() {
   }, [fromFilter, query, tab, toFilter, transfers])
 
   function resetForm() {
+    setEditingId(null)
     setFormError('')
     setFromWarehouseId(defaultWarehouseId)
     setToWarehouseId(secondWarehouseId)
@@ -118,6 +136,26 @@ function TransferPage() {
     setNote('')
     const firstProduct = transferProducts(defaultWarehouseId)[0]
     setDraftLines([{ key: Date.now(), productId: firstProduct?.id ?? null, qty: '1', serialText: '' }])
+    setCreating(true)
+  }
+
+  function openEdit(transfer: TransferSlip) {
+    setEditingId(transfer.id)
+    setFormError('')
+    setFromWarehouseId(transfer.fromWarehouseId)
+    setToWarehouseId(transfer.toWarehouseId)
+    setExpectedDate(transfer.expectedDate)
+    setShippingMethod(transfer.shippingMethod)
+    setTrackingNo(transfer.trackingNo)
+    setShippingCost(String(transfer.shippingCost))
+    setReason(transfer.reason)
+    setNote(transfer.note)
+    setDraftLines(transfer.lines.map((line, index) => ({
+      key: Date.now() + index,
+      productId: line.productId,
+      qty: String(line.qtySent),
+      serialText: line.serialsSent.join(', '),
+    })))
     setCreating(true)
   }
 
@@ -196,7 +234,7 @@ function TransferPage() {
       lineInputs.push({ productId: product.id, qtySent: quantity, serialsSent: serials })
     }
 
-    const created = create({
+    const input: CreateTransferInput = {
       fromWarehouseId,
       toWarehouseId,
       expectedDate,
@@ -207,9 +245,29 @@ function TransferPage() {
       note,
       lines: lineInputs,
       submitForApproval,
-    })
+    }
+    if (editingId !== null) {
+      const error = update(editingId, input)
+      if (error) {
+        setFormError(error)
+        return
+      }
+      setCreating(false)
+      setFeedback(`Đã cập nhật phiếu ${transfers.find((item) => item.id === editingId)?.code ?? ''}.`)
+      return
+    }
+    const result = create(input)
+    if (result.error || !result.record) {
+      setFormError(result.error ?? 'Không thể tạo phiếu chuyển.')
+      return
+    }
     setCreating(false)
-    setFeedback(submitForApproval ? `Đã gửi phiếu ${created.code} chờ duyệt.` : `Đã lưu phiếu ${created.code} dạng nháp.`)
+    const statusMessage = result.record.status === 'APPROVED'
+      ? 'đã được tự động duyệt.'
+      : result.record.status === 'PENDING'
+        ? 'đã gửi chờ duyệt.'
+        : 'đã lưu dạng nháp.'
+    setFeedback(`Phiếu ${result.record.code} ${statusMessage}`)
   }
 
   function openDetails(transfer: TransferSlip) {
@@ -220,9 +278,25 @@ function TransferPage() {
       {
         qty: String(line.qtySent),
         serials: line.serialsSent.join(', '),
+        damagedQty: '0',
+        damagedSerials: '',
       },
     ])))
     setFormError('')
+  }
+
+  function submitDraft() {
+    if (selectedId === null || !selected) return
+    const error = submit(selectedId)
+    if (error) {
+      setFormError(error)
+      return
+    }
+    const next = useTransferStore.getState().transfers.find((item) => item.id === selectedId)
+    setFormError('')
+    setFeedback(next?.status === 'APPROVED'
+      ? `Phiếu ${selected.code} đã được tự động duyệt.`
+      : `Đã gửi phiếu ${selected.code} chờ duyệt.`)
   }
 
   function runAction(action: (id: number) => string | null, successMessage: string) {
@@ -260,6 +334,8 @@ function TransferPage() {
         lineId: line.id,
         qtyReceived: Number(draft?.qty),
         serialsReceived: parseSerials(draft?.serials ?? ''),
+        qtyDamaged: line.hasSerial ? parseSerials(draft?.damagedSerials ?? '').length : Number(draft?.damagedQty ?? 0),
+        serialsDamaged: parseSerials(draft?.damagedSerials ?? ''),
       }
     })
     const error = receive(selectedId, lines)
@@ -404,12 +480,17 @@ function TransferPage() {
             <section aria-labelledby="transfer-create-title" aria-modal="true" className="transfer-modal" role="dialog">
               <header className="transfer-modal-header">
                 <div>
-                  <h2 id="transfer-create-title">Tạo phiếu chuyển kho</h2>
+                  <h2 id="transfer-create-title">{editingId === null ? 'Tạo phiếu chuyển kho' : 'Sửa phiếu chuyển kho'}</h2>
                   <p>Chọn hai kho khác nhau và khai báo hàng hóa cần điều chuyển.</p>
                 </div>
                 <button aria-label="Đóng" className="transfer-close-button" onClick={() => setCreating(false)} type="button">×</button>
               </header>
               <form className="transfer-form" onSubmit={validateAndCreate}>
+                {formLocked && (
+                  <p className="transfer-form-error transfer-form-full" role="alert">
+                    Kho nguồn hoặc kho đích đang khóa giao dịch để kiểm kê. Không thể lưu phiếu.
+                  </p>
+                )}
                 <label className="transfer-product-label">
                   <span>Kho nguồn <b>*</b></span>
                   <select onChange={(event) => changeSourceWarehouse(Number(event.target.value))} value={fromWarehouseId}>
@@ -523,8 +604,12 @@ function TransferPage() {
                 {formError && <p className="transfer-form-error" role="alert">{formError}</p>}
                 <footer className="transfer-modal-actions">
                   <button className="transfer-button transfer-button-secondary" onClick={() => setCreating(false)} type="button">Hủy</button>
-                  <button className="transfer-button transfer-button-secondary" name="action" type="submit" value="draft">Lưu nháp</button>
-                  <button className="transfer-button transfer-button-primary" name="action" type="submit" value="submit">Gửi duyệt</button>
+                  <button className="transfer-button transfer-button-secondary" disabled={formLocked} name="action" type="submit" value="draft">
+                    {editingId === null ? 'Lưu nháp' : 'Cập nhật'}
+                  </button>
+                  {editingId === null && (
+                    <button className="transfer-button transfer-button-primary" disabled={formLocked} name="action" type="submit" value="submit">Gửi duyệt</button>
+                  )}
                 </footer>
               </form>
             </section>
@@ -556,6 +641,7 @@ function TransferPage() {
                   <div><span>Mã vận đơn</span><strong>{selected.trackingNo || '—'}</strong></div>
                   <div><span>Tổng giá trị hàng</span><strong>{money(selected.totalValue)}</strong></div>
                   <div className="transfer-summary-full"><span>Lý do</span><strong>{selected.reason}</strong></div>
+                  {selected.rejectReason && <div className="transfer-summary-full"><span>Lý do từ chối trước đó</span><strong>{selected.rejectReason}</strong></div>}
                   {selected.note && <div className="transfer-summary-full"><span>Ghi chú</span><strong>{selected.note}</strong></div>}
                 </div>
 
@@ -563,7 +649,10 @@ function TransferPage() {
                   <h3>Sản phẩm trong phiếu</h3>
                   <div className="transfer-table-scroll">
                     <table className="transfer-table transfer-detail-table">
-                      <thead><tr><th>Sản phẩm</th><th>SL chuyển</th><th>Serial chuyển</th>{selected.status === 'IN_TRANSIT' && <th>SL nhận / serial nhận</th>}</tr></thead>
+                      <thead><tr>
+                        <th>Sản phẩm</th><th>SL chuyển</th><th>Serial chuyển</th>
+                        {selected.status === 'IN_TRANSIT' && <><th>SL nhận / serial nhận</th><th>Hàng hỏng</th></>}
+                      </tr></thead>
                       <tbody>
                         {selected.lines.map((line) => (
                           <tr key={line.id}>
@@ -594,6 +683,35 @@ function TransferPage() {
                                     value={receivedDraft[line.id]?.serials ?? ''}
                                   />
                                 )}
+                                {line.hasSerial && <small>Serial lạ sẽ được ghi nhận là hàng thừa để xử lý.</small>}
+                              </td>
+                            )}
+                            {selected.status === 'IN_TRANSIT' && (
+                              <td className="transfer-receive-cell">
+                                {line.hasSerial ? (
+                                  <textarea
+                                    aria-label={`Serial hỏng ${line.productName}`}
+                                    onChange={(event) => setReceivedDraft((draft) => ({
+                                      ...draft,
+                                      [line.id]: { ...draft[line.id], damagedSerials: event.target.value },
+                                    }))}
+                                    placeholder="Serial hỏng (nếu có)"
+                                    rows={2}
+                                    value={receivedDraft[line.id]?.damagedSerials ?? ''}
+                                  />
+                                ) : (
+                                  <input
+                                    aria-label={`Số lượng hỏng ${line.productName}`}
+                                    min="0"
+                                    onChange={(event) => setReceivedDraft((draft) => ({
+                                      ...draft,
+                                      [line.id]: { ...draft[line.id], damagedQty: event.target.value },
+                                    }))}
+                                    step="1"
+                                    type="number"
+                                    value={receivedDraft[line.id]?.damagedQty ?? '0'}
+                                  />
+                                )}
                               </td>
                             )}
                           </tr>
@@ -602,15 +720,48 @@ function TransferPage() {
                     </table>
                   </div>
                   {selected.status === 'DISCREPANCY' && (
-                    <p className="transfer-discrepancy-note" role="status">
-                      Số lượng hoặc serial nhận không khớp với phiếu chuyển. Kiểm tra và xử lý trước khi hoàn tất.
-                    </p>
+                    <div className="transfer-discrepancy-note" role="group" aria-label="Xử lý sai lệch">
+                      <p>Sai lệch phải được xử lý riêng từng dòng trước khi hoàn tất.</p>
+                      {selected.discrepancies.map((discrepancy) => {
+                        const line = selected.lines.find((item) => item.id === discrepancy.lineId)
+                        const labels = { MISSING: 'Thiếu', DAMAGED: 'Hỏng', EXCESS: 'Thừa' }
+                        return (
+                          <label className="transfer-discrepancy-row" key={discrepancy.id}>
+                            <span>
+                              {line?.productName ?? 'Sản phẩm'} · {labels[discrepancy.type]} {discrepancy.qty}
+                              {discrepancy.serials.length > 0 && ` · ${discrepancy.serials.join(', ')}`}
+                            </span>
+                            <select
+                              aria-label={`Cách xử lý ${labels[discrepancy.type]} ${line?.productName ?? ''}`}
+                              onChange={(event) => {
+                                const resolution = event.target.value as TransferDiscrepancyResolution
+                                const error = resolveDiscrepancy(selected.id, discrepancy.id, resolution)
+                                if (error) setFormError(error)
+                                else {
+                                  setFormError('')
+                                  setFeedback('Đã cập nhật cách xử lý sai lệch.')
+                                }
+                              }}
+                              value={discrepancy.resolution ?? ''}
+                            >
+                              <option value="">Chọn cách xử lý</option>
+                              <option value="RESEND">Gửi bù</option>
+                              <option value="LOSS">Ghi nhận mất / hỏng</option>
+                              <option value="RETURN_TO_SOURCE">Trả về kho nguồn</option>
+                            </select>
+                          </label>
+                        )
+                      })}
+                    </div>
                   )}
                   {selected.status === 'RECEIVED' && (
                     <p className="transfer-received-note" role="status">Đã nhận đủ hàng. Hoàn tất phiếu để đóng luồng chuyển kho.</p>
                   )}
                 </div>
 
+                {selectedLocked && (
+                  <p className="transfer-form-error" role="alert">Kho nguồn hoặc kho đích đang khóa giao dịch để kiểm kê.</p>
+                )}
                 {selected.status === 'APPROVED' && selected.shippingMethod === 'CARRIER' && (
                   <label className="transfer-shipping-input">
                     <span>Mã vận đơn <b>*</b></span>
@@ -623,21 +774,35 @@ function TransferPage() {
                   <button className="transfer-button transfer-button-secondary" onClick={() => setSelectedId(null)} type="button">Đóng</button>
                   {selected.status === 'DRAFT' && (
                     <>
-                      <button className="transfer-button transfer-button-danger" onClick={confirmCancel} type="button">Hủy phiếu</button>
-                      <button className="transfer-button transfer-button-primary" onClick={() => runAction(submit, `Đã gửi phiếu ${selected.code} chờ duyệt.`)} type="button">Gửi duyệt</button>
+                      <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>
+                      <button className="transfer-button transfer-button-secondary" disabled={selectedLocked} onClick={() => openEdit(selected)} type="button">Sửa phiếu</button>
+                      <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={submitDraft} type="button">Gửi duyệt</button>
                     </>
                   )}
                   {selected.status === 'PENDING' && (
                     <>
-                      <button className="transfer-button transfer-button-danger" onClick={confirmCancel} type="button">Hủy phiếu</button>
-                      <button className="transfer-button transfer-button-primary" onClick={() => runAction(approve, `Đã duyệt phiếu ${selected.code}.`)} type="button">Duyệt phiếu</button>
+                      <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>
+                      <button className="transfer-button transfer-button-secondary" onClick={() => {
+                        const reason = window.prompt('Nhập lý do từ chối phiếu:')
+                        if (reason === null) return
+                        const error = reject(selected.id, reason)
+                        if (error) setFormError(error)
+                        else {
+                          setFormError('')
+                          setFeedback(`Đã từ chối phiếu ${selected.code} và chuyển về nháp.`)
+                        }
+                      }} type="button">Từ chối</button>
+                      <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={() => runAction(approve, `Đã duyệt phiếu ${selected.code}.`)} type="button">Duyệt phiếu</button>
                     </>
                   )}
                   {selected.status === 'APPROVED' && (
-                    <button className="transfer-button transfer-button-primary" onClick={confirmShipment} type="button">Xuất chuyển</button>
+                    <>
+                      <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>
+                      <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={confirmShipment} type="button">Xuất chuyển</button>
+                    </>
                   )}
                   {selected.status === 'IN_TRANSIT' && (
-                    <button className="transfer-button transfer-button-primary" onClick={confirmReceipt} type="button">Xác nhận nhận hàng</button>
+                    <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={confirmReceipt} type="button">Xác nhận nhận hàng</button>
                   )}
                   {selected.status === 'RECEIVED' && (
                     <button className="transfer-button transfer-button-primary" onClick={() => runAction(completeReceived, `Đã hoàn tất phiếu ${selected.code}.`)} type="button">Hoàn tất phiếu</button>
@@ -645,9 +810,10 @@ function TransferPage() {
                   {selected.status === 'DISCREPANCY' && (
                     <button
                       className="transfer-button transfer-button-primary"
+                      disabled={selected.discrepancies.some((item) => !item.resolution)}
                       onClick={() => {
-                        if (window.confirm('Xác nhận đã xử lý sai lệch và hoàn tất phiếu?')) {
-                          const error = completeDiscrepancy(selected.id, 'Đã xử lý sai lệch khi nhận hàng.')
+                        if (window.confirm('Xác nhận hoàn tất phiếu sau khi xử lý tất cả sai lệch?')) {
+                          const error = completeDiscrepancy(selected.id)
                           if (error) setFormError(error)
                           else {
                             setFormError('')

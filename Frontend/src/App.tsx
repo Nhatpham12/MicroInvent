@@ -1,57 +1,73 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import CatalogPage from './features/catalog/CatalogPage'
-import AuthPage from './features/auth/AuthPage'
-import ReceiptPage from './features/receipts/ReceiptPage'
-import ExportPage from './features/exports/ExportPage'
-import HoldPage from './features/holds/HoldPage'
-import TransferPage from './features/transfers/TransferPage'
-import RentalPage from './features/rentals/RentalPage'
-import SalesReturnPage from './features/sales-returns/SalesReturnPage'
-import StocktakePage from './features/stocktakes/StocktakePage'
-import PaymentsPage from './features/payments/PaymentsPage'
-import WarehousePage from './features/warehouses/WarehousePage'
-import UsersPage from './features/users/UsersPage'
-import DashboardPage from './features/dashboard/DashboardPage'
-import ReportsPage from './features/reports/ReportsPage'
-import NotificationsPage from './features/notifications/NotificationsPage'
-import WarrantiesPage from './features/warranties/WarrantiesPage'
-import SystemSettingsPage from './features/settings/SystemSettingsPage'
-import AuditLogPage from './features/audit-log/AuditLogPage'
-import BackupsPage from './features/backups/BackupsPage'
+import { lazy, Suspense } from 'react'
+import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { hasMockRole, isMockAuthenticated } from './features/auth/mockAuth'
+
+const CatalogPage = lazy(() => import('./features/catalog/CatalogPage'))
+const AuthPage = lazy(() => import('./features/auth/AuthPage'))
+const ReceiptPage = lazy(() => import('./features/receipts/ReceiptPage'))
+const ExportPage = lazy(() => import('./features/exports/ExportPage'))
+const HoldPage = lazy(() => import('./features/holds/HoldPage'))
+const TransferPage = lazy(() => import('./features/transfers/TransferPage'))
+const RentalPage = lazy(() => import('./features/rentals/RentalPage'))
+const SalesReturnPage = lazy(() => import('./features/sales-returns/SalesReturnPage'))
+const StocktakePage = lazy(() => import('./features/stocktakes/StocktakePage'))
+const PaymentsPage = lazy(() => import('./features/payments/PaymentsPage'))
+const WarehousePage = lazy(() => import('./features/warehouses/WarehousePage'))
+const UsersPage = lazy(() => import('./features/users/UsersPage'))
+const DashboardPage = lazy(() => import('./features/dashboard/DashboardPage'))
+const ReportsPage = lazy(() => import('./features/reports/ReportsPage'))
+const NotificationsPage = lazy(() => import('./features/notifications/NotificationsPage'))
+const WarrantiesPage = lazy(() => import('./features/warranties/WarrantiesPage'))
+const SystemSettingsPage = lazy(() => import('./features/settings/SystemSettingsPage'))
+
+function RouteAccess({ children, roles }: { children: ReactNode; roles?: readonly string[] }) {
+  const location = useLocation()
+  if (!isMockAuthenticated()) {
+    return <Navigate replace state={{ from: location }} to="/login" />
+  }
+  if (roles && !hasMockRole(roles)) return <Navigate replace to="/dashboard" />
+  return children
+}
+
+function protectedRoute(element: ReactNode, roles?: readonly string[]) {
+  return <RouteAccess roles={roles}>{element}</RouteAccess>
+}
+
+const router = createBrowserRouter([
+  { path: '/login', element: <AuthPage mode="login" /> },
+  { path: '/forgot-password', element: <AuthPage mode="forgot" /> },
+  { path: '/', element: protectedRoute(<Navigate replace to="/dashboard" />) },
+  { path: '/dashboard', element: protectedRoute(<DashboardPage />) },
+  { path: '/reports', element: protectedRoute(<ReportsPage />) },
+  { path: '/notifications', element: protectedRoute(<NotificationsPage />) },
+  { path: '/warranties', element: protectedRoute(<WarrantiesPage />) },
+  { path: '/settings', element: protectedRoute(<SystemSettingsPage />, ['ADMIN', 'MANAGER']) },
+  { path: '/catalog/:kind', element: protectedRoute(<CatalogPage />) },
+  { path: '/receipts', element: protectedRoute(<ReceiptPage mode="list" />) },
+  { path: '/receipts/new', element: protectedRoute(<ReceiptPage mode="form" />) },
+  { path: '/receipts/:id/edit', element: protectedRoute(<ReceiptPage mode="form" />) },
+  { path: '/receipts/:id', element: protectedRoute(<ReceiptPage mode="detail" />) },
+  { path: '/exports', element: protectedRoute(<ExportPage mode="list" />) },
+  { path: '/exports/new', element: protectedRoute(<ExportPage mode="form" />) },
+  { path: '/exports/:id/edit', element: protectedRoute(<ExportPage mode="form" />) },
+  { path: '/exports/:id', element: protectedRoute(<ExportPage mode="detail" />) },
+  { path: '/holds', element: protectedRoute(<HoldPage />) },
+  { path: '/transfers', element: protectedRoute(<TransferPage />) },
+  { path: '/rentals', element: protectedRoute(<RentalPage />) },
+  { path: '/sales-returns', element: protectedRoute(<SalesReturnPage />) },
+  { path: '/stocktakes', element: protectedRoute(<StocktakePage />) },
+  { path: '/payments', element: protectedRoute(<PaymentsPage />, ['ADMIN', 'MANAGER', 'ACCOUNTANT']) },
+  { path: '/warehouses', element: protectedRoute(<WarehousePage />) },
+  { path: '/admin/users', element: protectedRoute(<UsersPage />, ['ADMIN']) },
+  { path: '*', element: <Navigate to="/login" replace /> },
+])
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<AuthPage mode="login" />} />
-        <Route path="/forgot-password" element={<AuthPage mode="forgot" />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/notifications" element={<NotificationsPage />} />
-        <Route path="/warranties" element={<WarrantiesPage />} />
-        <Route path="/settings" element={<SystemSettingsPage />} />
-        <Route path="/audit-log" element={<AuditLogPage />} />
-        <Route path="/backups" element={<BackupsPage />} />
-        <Route path="/catalog/:kind" element={<CatalogPage />} />
-        <Route path="/receipts" element={<ReceiptPage mode="list" />} />
-        <Route path="/receipts/new" element={<ReceiptPage mode="form" />} />
-        <Route path="/receipts/:id/edit" element={<ReceiptPage mode="form" />} />
-        <Route path="/receipts/:id" element={<ReceiptPage mode="detail" />} />
-        <Route path="/exports" element={<ExportPage mode="list" />} />
-        <Route path="/exports/new" element={<ExportPage mode="form" />} />
-        <Route path="/exports/:id/edit" element={<ExportPage mode="form" />} />
-        <Route path="/exports/:id" element={<ExportPage mode="detail" />} />
-        <Route path="/holds" element={<HoldPage />} />
-        <Route path="/transfers" element={<TransferPage />} />
-        <Route path="/rentals" element={<RentalPage />} />
-        <Route path="/sales-returns" element={<SalesReturnPage />} />
-        <Route path="/stocktakes" element={<StocktakePage />} />
-        <Route path="/payments" element={<PaymentsPage />} />
-        <Route path="/warehouses" element={<WarehousePage />} />
-        <Route path="/admin/users" element={<UsersPage />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
-    </BrowserRouter>
+    <Suspense fallback={<p role="status">Đang tải màn hình...</p>}>
+      <RouterProvider router={router} />
+    </Suspense>
   )
 }
 

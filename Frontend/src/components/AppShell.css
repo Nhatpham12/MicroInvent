@@ -117,6 +117,21 @@
   font-size: 13px;
 }
 
+.logout-button {
+  border: 1px solid #d7dce5;
+  border-radius: 6px;
+  padding: 6px 9px;
+  color: #344054;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.logout-button:hover {
+  background: #f7f8fa;
+}
+
 .profile-avatar {
   display: grid;
   width: 30px;

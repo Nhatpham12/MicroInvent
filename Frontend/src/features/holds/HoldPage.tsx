@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
+import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {
   holdAvailable,
@@ -197,6 +198,7 @@ function HoldPage() {
   const available = selectedProduct
     ? holdAvailable(holds, selectedProduct.id, formWarehouseId)
     : 0
+  const warehouseLocked = Boolean(getWarehouseTransactionLock(formWarehouseId))
 
   return (
     <AppShell activePath="/holds">
@@ -337,6 +339,9 @@ function HoldPage() {
                     {activeWarehouses.map((item) => <option key={item.id} value={item.id}>{item.code} – {item.name}</option>)}
                   </select>
                 </label>
+                {warehouseLocked && (
+                  <p className="hold-form-error" role="alert">Kho đang khóa giao dịch để kiểm kê. Không thể tạo lượt giữ mới.</p>
+                )}
                 <label>
                   <span>Sản phẩm <b>*</b></span>
                   <select onChange={(event) => {
@@ -378,7 +383,7 @@ function HoldPage() {
                 {formError && <p className="hold-form-error" role="alert">{formError}</p>}
                 <footer className="hold-modal-actions">
                   <button className="hold-button hold-button-secondary" onClick={() => setCreating(false)} type="button">Hủy</button>
-                  <button className="hold-button hold-button-primary" type="submit">Xác nhận giữ hàng</button>
+                  <button className="hold-button hold-button-primary" disabled={warehouseLocked} type="submit">Xác nhận giữ hàng</button>
                 </footer>
               </form>
             </section>

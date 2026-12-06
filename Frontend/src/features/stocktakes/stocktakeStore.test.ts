@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mockSessionUser } from '../auth/mockSession'
 import {
+  getWarehouseTransactionLock,
   stocktakeDifference,
   useStocktakeStore,
 } from './stocktakeStore'
@@ -12,14 +14,17 @@ function serialsFor(item: { hasSerial: boolean; productCode: string }, qty: numb
 
 describe('stocktakes', () => {
   let initialStocktakes: ReturnType<typeof useStocktakeStore.getState>['stocktakes']
+  let initialUserId: number
 
   beforeEach(() => {
     initialStocktakes = useStocktakeStore.getState().stocktakes
+    initialUserId = mockSessionUser.id
     useStocktakeStore.setState({ stocktakes: [] })
   })
 
   afterEach(() => {
     useStocktakeStore.setState({ stocktakes: initialStocktakes })
+    mockSessionUser.id = initialUserId
   })
 
   it('creates a stock snapshot and calculates count differences', () => {
@@ -69,6 +74,8 @@ describe('stocktakes', () => {
       note: '',
     })))).toBeNull()
     expect(useStocktakeStore.getState().submit(result.record.id)).toBeNull()
+    expect(useStocktakeStore.getState().approve(result.record.id)).toContain('không được tự duyệt')
+    mockSessionUser.id += 1
     expect(useStocktakeStore.getState().approve(result.record.id)).toBeNull()
     const completed = useStocktakeStore.getState().stocktakes[0]
     expect(completed.status).toBe('COMPLETED')
@@ -91,5 +98,24 @@ describe('stocktakes', () => {
       scannedSerials: ['SN-ONLY-ONE'],
       note: '',
     }])).toContain('serial')
+  })
+
+  it('prevents a second open stocktake for the same warehouse and exposes transaction locks', () => {
+    const result = useStocktakeStore.getState().create({
+      warehouseId: 3,
+      productIds: [1],
+      lockTransactions: true,
+      note: '',
+    })
+    expect(result.record).not.toBeNull()
+    if (!result.record) throw new Error('The stocktake should be created.')
+
+    expect(getWarehouseTransactionLock(3)?.id).toBe(result.record.id)
+    expect(useStocktakeStore.getState().create({
+      warehouseId: 3,
+      productIds: [2],
+      lockTransactions: false,
+      note: '',
+    }).error).toContain('chưa hoàn tất')
   })
 })

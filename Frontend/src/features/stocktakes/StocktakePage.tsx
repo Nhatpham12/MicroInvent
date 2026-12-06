@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import { mockSessionUser } from '../auth/mockSession'
 import type { FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
@@ -47,7 +48,10 @@ function StocktakePage() {
   const [countDrafts, setCountDrafts] = useState<Record<number, CountDraft>>({})
 
   const selected = selectedId === null ? undefined : stocktakes.find((item) => item.id === selectedId)
-  const warehouseName = (id: number) => warehouseRecords.find((item) => item.id === id)?.name ?? 'Kho không xác định'
+  const warehouseName = useCallback(
+    (id: number) => warehouseRecords.find((item) => item.id === id)?.name ?? 'Kho không xác định',
+    [warehouseRecords],
+  )
   const filteredStocktakes = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('vi')
     return stocktakes.filter((stocktake) => {
@@ -56,7 +60,7 @@ function StocktakePage() {
         (!warehouseFilter || String(stocktake.warehouseId) === warehouseFilter) &&
         (!statusFilter || stocktake.status === statusFilter)
     })
-  }, [query, statusFilter, stocktakes, warehouseFilter, warehouseRecords])
+  }, [query, statusFilter, stocktakes, warehouseFilter, warehouseName])
 
   const summary = useMemo(() => ({
     counting: stocktakes.filter((item) => item.status === 'COUNTING').length,
@@ -416,7 +420,19 @@ function StocktakePage() {
                   {selected.status === 'PENDING_APPROVAL' && (
                     <>
                       <button className="stocktake-button stocktake-button-danger" onClick={() => handleCancel(selected)} type="button">Hủy phiếu</button>
-                      <button className="stocktake-button stocktake-button-primary" onClick={() => handleApprove(selected)} type="button">Duyệt kiểm kê</button>
+                      <button
+                        className="stocktake-button stocktake-button-primary"
+                        disabled={!mockSessionUser.roles.includes('MANAGER') || selected.createdByUserId === mockSessionUser.id}
+                        onClick={() => handleApprove(selected)}
+                        title={!mockSessionUser.roles.includes('MANAGER')
+                          ? 'Chỉ quản lý mới được duyệt.'
+                          : selected.createdByUserId === mockSessionUser.id
+                            ? 'Người lập phiếu không được tự duyệt.'
+                            : undefined}
+                        type="button"
+                      >
+                        Duyệt kiểm kê
+                      </button>
                     </>
                   )}
                 </div>

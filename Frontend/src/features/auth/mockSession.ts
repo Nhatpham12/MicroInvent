@@ -3,4 +3,5 @@ export const mockSessionUser = {
   username: 'admin',
   fullName: 'Nguyễn Văn An',
   displayName: 'Nguyễn An',
+  roles: ['ADMIN', 'MANAGER', 'ACCOUNTANT'],
 }

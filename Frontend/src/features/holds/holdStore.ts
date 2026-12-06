@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
+import { getExportAvailable } from '../exports/exportStore'
+import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
 
 export type HoldStatus = 'ACTIVE' | 'RELEASED' | 'CONSUMED' | 'EXPIRED'
@@ -161,8 +163,7 @@ function getProduct(productId: number) {
 }
 
 function getAvailable(holds: Hold[], productId: number, warehouseId: number) {
-  const product = getProduct(productId)
-  const stock = Number(product?.stockAvailable ?? 0)
+  const stock = getExportAvailable(productId, warehouseId)
   const held = holds
     .filter((hold) => hold.status === 'ACTIVE' && hold.productId === productId && hold.warehouseId === warehouseId)
     .reduce((sum, hold) => sum + hold.qty, 0)
@@ -185,6 +186,9 @@ export const useHoldStore = create<HoldStore>((set, get) => ({
     if (!product) return { error: 'Không tìm thấy sản phẩm đã chọn.' }
     if (!useWarehouseStore.getState().warehouses.some((warehouse) => warehouse.id === input.warehouseId && warehouse.status === 'ACTIVE')) {
       return { error: 'Vui lòng chọn kho hợp lệ.' }
+    }
+    if (getWarehouseTransactionLock(input.warehouseId)) {
+      return { error: 'Kho đang khóa giao dịch để kiểm kê.' }
     }
     if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 2_147_483_647) {
       return { error: 'Số lượng phải là số nguyên dương hợp lệ.' }

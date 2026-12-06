@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { catalogConfigs } from '../catalog/catalogData'
 import { warehouseSeed } from '../warehouses/warehouseStore'
+import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 
 export type ReceiptStatus = 'DRAFT' | 'CONFIRMED' | 'CANCELLED'
 export type ReceiptSourceType = 'SUPPLIER' | 'RETAIL_CUSTOMER' | 'OTHER'
@@ -156,14 +157,17 @@ function calculateTotals(lines: ReceiptLine[], vatRate: string) {
 
 type ReceiptStore = {
   receipts: Receipt[]
-  create: (input: ReceiptInput) => Receipt
-  update: (id: number, input: ReceiptInput) => void
-  setStatus: (id: number, status: ReceiptStatus) => void
+  create: (input: ReceiptInput) => { record: Receipt | null; error: string | null }
+  update: (id: number, input: ReceiptInput) => string | null
+  setStatus: (id: number, status: ReceiptStatus) => string | null
 }
 
 export const useReceiptStore = create<ReceiptStore>((set, get) => ({
   receipts: initialReceipts,
   create: (input) => {
+    if (getWarehouseTransactionLock(input.warehouseId)) {
+      return { record: null, error: 'Kho đang khóa giao dịch để kiểm kê.' }
+    }
     const id = Math.max(0, ...get().receipts.map((receipt) => receipt.id)) + 1
     const totals = calculateTotals(input.lines, input.vatRate)
     const receipt: Receipt = {
@@ -179,9 +183,13 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
       cancelledAt: null,
     }
     set((state) => ({ receipts: [receipt, ...state.receipts] }))
-    return receipt
+    return { record: receipt, error: null }
   },
   update: (id, input) => {
+    const current = get().receipts.find((receipt) => receipt.id === id)
+    if ((current && getWarehouseTransactionLock(current.warehouseId)) || getWarehouseTransactionLock(input.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
     const totals = calculateTotals(input.lines, input.vatRate)
     set((state) => ({
       receipts: state.receipts.map((receipt) =>
@@ -190,8 +198,14 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
           : receipt,
       ),
     }))
+    return null
   },
   setStatus: (id, status) => {
+    const receipt = get().receipts.find((item) => item.id === id)
+    if (!receipt) return 'Không tìm thấy phiếu nhập.'
+    if (status === 'CONFIRMED' && getWarehouseTransactionLock(receipt.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
     set((state) => ({
       receipts: state.receipts.map((receipt) =>
         receipt.id === id && (status !== 'CANCELLED' || receipt.paidAmount === 0)
@@ -204,6 +218,7 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
           : receipt,
       ),
     }))
+    return null
   },
 }))
 

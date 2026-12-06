@@ -200,8 +200,12 @@ function RentalPage() {
       note,
       items,
     })
+    if (created.error || !created.contract) {
+      setFormError(created.error ?? 'Không thể tạo hợp đồng thuê / mượn.')
+      return
+    }
     setCreating(false)
-    setFeedback(`Đã tạo hợp đồng ${created.code}.`)
+    setFeedback(`Đã tạo hợp đồng ${created.contract.code}.`)
   }
 
   function openDetails(contract: RentalContract) {
