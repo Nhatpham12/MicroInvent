@@ -58,7 +58,7 @@ class InternalStockServiceTest {
         holds = mock(StockHoldRepository.class);
         service = new InternalStockService(warehouses, balances, items, movements, holds);
 
-        when(warehouses.findById(1)).thenReturn(Optional.of(warehouse(1, Warehouse.Status.ACTIVE, false)));
+        when(warehouses.shareLock(1)).thenReturn(Optional.of(WarehouseStates.of(warehouse(1, Warehouse.Status.ACTIVE, false))));
         when(balances.lock(any(), any())).thenAnswer(inv -> Optional.of(
                 stock.computeIfAbsent(inv.getArgument(0), p -> balance(p, 1, 0, "0"))));
         when(movements.save(any(StockMovement.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -158,11 +158,11 @@ class InternalStockServiceTest {
         assertThatThrownBy(() -> service.receive(receive(StockMovement.RefType.EXPORT_SLIP, line(1, 1, null, "1", null))))
                 .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
 
-        when(warehouses.findById(1)).thenReturn(Optional.of(warehouse(1, Warehouse.Status.SUSPENDED, false)));
+        when(warehouses.shareLock(1)).thenReturn(Optional.of(WarehouseStates.of(warehouse(1, Warehouse.Status.SUSPENDED, false))));
         assertThatThrownBy(() -> service.receive(receive(StockMovement.RefType.RECEIPT, line(1, 1, null, "1", null))))
                 .extracting("code").isEqualTo(ErrorCode.CONFLICT);
 
-        when(warehouses.findById(1)).thenReturn(Optional.of(warehouse(1, Warehouse.Status.ACTIVE, true)));
+        when(warehouses.shareLock(1)).thenReturn(Optional.of(WarehouseStates.of(warehouse(1, Warehouse.Status.ACTIVE, true))));
         assertThatThrownBy(() -> service.receive(receive(StockMovement.RefType.RECEIPT, line(1, 1, null, "1", null))))
                 .extracting("code").isEqualTo(ErrorCode.CONFLICT);
     }

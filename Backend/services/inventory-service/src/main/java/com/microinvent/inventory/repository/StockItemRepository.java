@@ -47,4 +47,16 @@ public interface StockItemRepository extends JpaRepository<StockItem, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM StockItem i WHERE i.id IN :ids ORDER BY i.id")
     List<StockItem> lockByIds(Collection<Long> ids);
+
+    /** Khóa các đơn vị của sản phẩm đang nằm trong kho (có thể / đang giữ / hỏng) – kiểm kê theo serial. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT i FROM StockItem i
+            WHERE i.productId = :productId AND i.warehouseId = :warehouseId
+              AND i.status IN (com.microinvent.inventory.domain.StockItem.Status.AVAILABLE,
+                               com.microinvent.inventory.domain.StockItem.Status.HOLD,
+                               com.microinvent.inventory.domain.StockItem.Status.DAMAGED)
+            ORDER BY i.serial
+            """)
+    List<StockItem> lockInWarehouse(Integer productId, Integer warehouseId);
 }

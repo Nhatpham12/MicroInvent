@@ -323,11 +323,17 @@ public class InternalStockService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
                     Map.of("movementType", "EXPORT_SLIP → EXPORT; RENTAL → RENT hoặc LOAN"));
         }
+        // khóa kho trước dòng tồn (cùng thứ tự với các thao tác khác và phiếu kiểm kê)
+        List<StockHold> peek = holds.findByRefTypeAndRefIdAndStatus(req.refType(), req.refId(),
+                StockHold.Status.ACTIVE);
+        if (peek.isEmpty()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Chứng từ không có hàng đang giữ để xuất");
+        }
+        requireWritable(peek.get(0).getWarehouseId());
         List<StockHold> active = lockHolds(req.refType(), req.refId());
         if (active.isEmpty()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chứng từ không có hàng đang giữ để xuất");
         }
-        requireWritable(active.get(0).getWarehouseId());
         StockItem.Status itemStatus = switch (req.movementType()) {
             case RENT -> StockItem.Status.RENTED;
             case LOAN -> StockItem.Status.LOANED;
@@ -568,14 +574,17 @@ public class InternalStockService {
         return h;
     }
 
-    /** Kho phải đang hoạt động và không bị khóa kiểm kê mới được thay đổi tồn. */
+    /**
+     * Kho phải đang hoạt động và không bị khóa kiểm kê mới được thay đổi tồn. Khóa S dòng kho tới hết transaction
+     * (gọi trước khi khóa dòng tồn) – xem {@link WarehouseRepository#shareLock}.
+     */
     private void requireWritable(Integer warehouseId) {
-        Warehouse w = warehouses.findById(warehouseId)
+        WarehouseRepository.WarehouseState w = warehouses.shareLock(warehouseId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy kho"));
-        if (w.getStatus() != Warehouse.Status.ACTIVE) {
+        if (!w.active()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " không ở trạng thái hoạt động");
         }
-        if (w.isStocktakeLocked()) {
+        if (w.locked()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " đang khóa giao dịch để kiểm kê");
         }
     }

@@ -908,10 +908,17 @@ public class TransferService {
         return w;
     }
 
-    /** Kho hoạt động và không khóa kiểm kê – mới được thay đổi tồn thực. */
+    /**
+     * Kho hoạt động và không khóa kiểm kê – mới được thay đổi tồn thực. Khóa S dòng kho tới hết transaction (gọi trước
+     * khi khóa dòng tồn) – xem {@link WarehouseRepository#shareLock}.
+     */
     private void requireWritable(Integer warehouseId) {
-        Warehouse w = requireActive(warehouseId);
-        if (w.isStocktakeLocked()) {
+        WarehouseRepository.WarehouseState w = warehouses.shareLock(warehouseId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy kho " + warehouseId));
+        if (!w.active()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " không ở trạng thái hoạt động");
+        }
+        if (w.locked()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " đang khóa giao dịch để kiểm kê");
         }
     }

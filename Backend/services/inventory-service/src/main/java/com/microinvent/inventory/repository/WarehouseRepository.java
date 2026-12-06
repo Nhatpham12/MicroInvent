@@ -5,10 +5,12 @@ import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface WarehouseRepository extends JpaRepository<Warehouse, Integer> {
@@ -31,6 +33,44 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Integer> {
             Collection<Integer> ids, Pageable pageable);
 
     boolean existsByDefaultWarehouseTrue();
+
+    /**
+     * Đọc trạng thái kho mới nhất và khóa S dòng kho (FOR SHARE) tới hết transaction. Mọi thao tác đổi tồn thực gọi
+     * trước khi khóa dòng tồn: phiếu kiểm kê (khóa X dòng kho) chờ các thao tác đang chạy xong rồi mới chụp tồn / bật
+     * khóa giao dịch, và thao tác đến sau thấy cờ khóa. Đọc thẳng cột, không qua entity đã nạp trong transaction.
+     */
+    @Query(value = "SELECT id, code, name, status, is_stocktake_locked AS stocktakeLocked FROM warehouses WHERE id = :id"
+            + " FOR SHARE", nativeQuery = true)
+    Optional<WarehouseState> shareLock(Integer id);
+
+    /** Như {@link #shareLock} nhưng khóa X – chỉ phiếu kiểm kê dùng (lập / duyệt / hủy). */
+    @Query(value = "SELECT id, code, name, status, is_stocktake_locked AS stocktakeLocked FROM warehouses WHERE id = :id"
+            + " FOR UPDATE", nativeQuery = true)
+    Optional<WarehouseState> exclusiveLock(Integer id);
+
+    @Modifying
+    @Query(value = "UPDATE warehouses SET is_stocktake_locked = :locked WHERE id = :id", nativeQuery = true)
+    int setStocktakeLocked(Integer id, boolean locked);
+
+    interface WarehouseState {
+        Integer getId();
+
+        String getCode();
+
+        String getName();
+
+        String getStatus();
+
+        Boolean getStocktakeLocked();
+
+        default boolean active() {
+            return Warehouse.Status.ACTIVE.name().equals(getStatus());
+        }
+
+        default boolean locked() {
+            return Boolean.TRUE.equals(getStocktakeLocked());
+        }
+    }
 
     /**
      * Khóa mọi dòng kho (SELECT … FOR UPDATE, theo thứ tự id) để các lần đổi kho mặc định chạy tuần tự –

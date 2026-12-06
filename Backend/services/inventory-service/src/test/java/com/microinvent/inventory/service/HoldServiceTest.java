@@ -70,6 +70,7 @@ class HoldServiceTest {
         w.setName("Kho Hà Nội");
         w.setStatus(Warehouse.Status.ACTIVE);
         when(warehouses.findById(1)).thenReturn(Optional.of(w));
+        when(warehouses.shareLock(1)).thenReturn(Optional.of(WarehouseStates.of(w)));
         balance = new StockBalance();
         balance.setProductId(5);
         balance.setWarehouseId(1);

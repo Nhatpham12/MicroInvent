@@ -83,4 +83,9 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
             ORDER BY b.warehouseId
             """)
     List<StockBalance> findAvailableElsewhere(Integer productId, Integer excludeWarehouseId);
+
+    /** Sản phẩm đang có tồn thực trong kho (kiểm kê toàn kho). */
+    @Query("SELECT b.productId FROM StockBalance b WHERE b.warehouseId = :warehouseId AND b.qtyOnHand > 0"
+            + " ORDER BY b.productId")
+    List<Integer> findProductIdsInStock(Integer warehouseId);
 }
