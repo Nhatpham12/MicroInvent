@@ -166,4 +166,17 @@ public class SalesDocumentDao {
             return mapper.nullNode();
         }
     }
+
+    public record PendingSlipRow(Integer id, String code, Integer warehouseId, LocalDateTime createdAt) {
+    }
+
+    /** Phiếu xuất chờ xác nhận (PENDING) quá {@code hours} giờ kể từ lần sửa cuối – cảnh báo T35. */
+    public List<PendingSlipRow> pendingSlips(int hours) {
+        return jdbc.query("""
+                SELECT id, code, warehouse_id, created_at FROM export_slips
+                 WHERE status = 'PENDING' AND updated_at < NOW() - INTERVAL ? HOUR
+                 ORDER BY id
+                """, (rs, i) -> new PendingSlipRow(rs.getInt(1), rs.getString(2), rs.getInt(3),
+                rs.getObject(4, LocalDateTime.class)), hours);
+    }
 }
