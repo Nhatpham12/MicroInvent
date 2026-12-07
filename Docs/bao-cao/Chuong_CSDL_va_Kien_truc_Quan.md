@@ -121,7 +121,7 @@ trường hợp kho đã đổi tồn mà sales chưa ghi xong: chỉ cho bấm 
 | `stock_holds` | Hàng giữ: SL hoặc serial, cho khách nào, theo chứng từ nào, hạn giữ, trạng thái |
 | `product_warehouse_settings` | Ngưỡng tồn tối thiểu riêng theo (SP, kho) |
 | `stock_transfers`, `stock_transfer_items`, `transfer_discrepancies` | Chuyển kho 8 trạng thái, dòng hàng + serial, biên bản sai lệch và cách xử lý |
-| `stocktakes`, `stocktake_items` | Kiểm kê: số chụp lúc lập phiếu, số đếm, serial quét / thiếu / tìm lại, số đã điều chỉnh |
+| `stocktakes`, `stocktake_items` | Kiểm kê: số hệ thống (chụp lúc lập phiếu, ghi lại theo tồn lúc đếm), serial ở kho lúc đếm, số đếm, serial quét / thiếu / tìm lại, số đã điều chỉnh |
 | `doc_sequences`, `outbox_events`, `shedlock` | Mã phiếu, outbox, khóa job chạy 1 instance |
 | `warehouse_locations` | Khu-Kệ-Ô (stretch, chưa dùng) |
 
