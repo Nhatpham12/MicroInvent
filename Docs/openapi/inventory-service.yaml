@@ -371,6 +371,9 @@ paths:
     get:
       tags: [Stock]
       summary: Sản phẩm dưới ngưỡng theo kho và toàn hệ thống (SRS 3.9)
+      description: >-
+        Ngưỡng riêng của kho được ưu tiên, không đặt riêng thì dùng ngưỡng chung của sản phẩm (catalog). catalog-service
+        lỗi thì danh sách chỉ theo ngưỡng riêng và `meta.generalThresholdUnavailable = true`.
       parameters:
         - { name: warehouseId, in: query, schema: { type: integer } }
       responses:
@@ -390,6 +393,10 @@ paths:
                             - properties:
                                 minStock: { type: integer }
                                 shortage: { type: integer }
+                      meta:
+                        type: object
+                        properties:
+                          generalThresholdUnavailable: { type: boolean }
 
   /api/v1/stocks/movements:
     get:

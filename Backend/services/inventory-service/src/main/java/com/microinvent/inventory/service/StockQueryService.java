@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -45,13 +46,15 @@ public class StockQueryService {
     private final StockBalanceRepository balances;
     private final StockItemRepository items;
     private final StockMovementRepository movements;
+    private final MinStockService minStock;
 
     public StockQueryService(WarehouseRepository warehouses, StockBalanceRepository balances,
-            StockItemRepository items, StockMovementRepository movements) {
+            StockItemRepository items, StockMovementRepository movements, MinStockService minStock) {
         this.warehouses = warehouses;
         this.balances = balances;
         this.items = items;
         this.movements = movements;
+        this.minStock = minStock;
     }
 
     public PageResponse<StockBalanceView> list(Integer warehouseId, Integer productId, Boolean hasStock,
@@ -106,13 +109,24 @@ public class StockQueryService {
                 .map(i -> StockItemView.of(i, null)));
     }
 
-    public List<LowStockView> lowStock(Integer warehouseId) {
+    /** Kết quả {@link #lowStock}: {@code generalThresholdUnavailable} = catalog lỗi, chỉ xét ngưỡng riêng của kho. */
+    public record LowStockResult(List<LowStockView> items, boolean generalThresholdUnavailable) {
+    }
+
+    /**
+     * Không mở transaction: ngưỡng chung lấy từ catalog-service trước, sau đó mới đọc DB (mỗi truy vấn mượn
+     * connection rồi trả ngay), để catalog chậm không giữ connection của pool.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public LowStockResult lowStock(Integer warehouseId) {
         Scope s = scope(warehouseId);
+        MinStockService.Thresholds thresholds = minStock.thresholds();
         Map<Integer, String> names = warehouseNames();
-        return balances.findBelowMin(s.all(), s.ids()).stream()
-                .map(r -> new LowStockView(r.getProductId(), r.getWarehouseId(), names.get(r.getWarehouseId()),
-                        r.getAvailable(), r.getMinStock(), r.getMinStock() - r.getAvailable()))
+        List<LowStockView> items = minStock.belowMin(s.all(), s.ids(), thresholds).stream()
+                .map(r -> new LowStockView(r.productId(), r.warehouseId(), names.get(r.warehouseId()),
+                        r.available(), r.minStock(), r.shortage()))
                 .toList();
+        return new LowStockResult(items, !thresholds.available());
     }
 
     /** {@code from} / {@code to} tính theo ngày, gồm cả ngày {@code to}. */
