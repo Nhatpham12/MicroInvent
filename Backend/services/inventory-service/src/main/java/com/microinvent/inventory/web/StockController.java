@@ -18,6 +18,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -83,7 +84,11 @@ public class StockController {
     @Operation(summary = "Sản phẩm dưới ngưỡng tồn tối thiểu theo kho")
     @GetMapping("/low")
     public ApiResponse<List<LowStockView>> low(@RequestParam(required = false) Integer warehouseId) {
-        return ApiResponse.ok(service.lowStock(warehouseId));
+        StockQueryService.LowStockResult r = service.lowStock(warehouseId);
+        // catalog-service lỗi: danh sách chỉ theo ngưỡng riêng của kho, báo FE qua meta
+        return r.generalThresholdUnavailable()
+                ? ApiResponse.ok(r.items(), Map.of("generalThresholdUnavailable", true))
+                : ApiResponse.ok(r.items());
     }
 
     @Operation(summary = "Nhật ký biến động tồn (lọc kho, sản phẩm, loại, khoảng ngày)")

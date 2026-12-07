@@ -6,6 +6,10 @@ Exchange `inventory.events`, queue `report.read-model` (DLQ `report.read-model.d
 `DomainEvent.payload`. Ngày dạng `yyyy-MM-dd` hoặc `yyyy-MM-ddTHH:mm:ss` (giờ Việt Nam). Số tiền là số hoặc chuỗi số.
 Event lặp (cùng `eventId`) bị bỏ qua; mỗi dòng phiếu chỉ nạp một lần.
 
+Ràng buộc số (sai thì event vào DLQ, không ghi số sai vào read model): `qty` > 0; `unitPrice`, `unitCost`,
+`rentAmount`, `penaltyAmount`, `feeAmount` ≥ 0. Dấu âm của hàng trả do report-service tự đặt (REFUND), người gửi luôn
+gửi số dương.
+
 | Event | Service gửi | Ghi vào fact_sales |
 |---|---|---|
 | `export.exported` (W6) | sales | `SALE`: SL × đơn giá (doanh thu), SL × giá vốn |
@@ -36,7 +40,7 @@ Event lặp (cùng `eventId`) bị bỏ qua; mỗi dòng phiếu chỉ nạp m�
   "returnId": 31,              // sales_returns.id (bắt buộc)
   "exportSlipId": 12,          // phiếu bán gốc
   "returnType": "RETURN",      // RETURN | EXCHANGE_HIGHER_EQUAL | EXCHANGE_LOWER
-  "warehouseId": 3,            // kho của phiếu bán gốc (thiếu thì dùng returnWarehouseId)
+  "warehouseId": 3,            // KHO CỦA PHIẾU BÁN GỐC – doanh thu trừ ở kho bán (thiếu thì dùng returnWarehouseId)
   "returnWarehouseId": 2,
   "returnDate": "2026-12-06",  // bắt buộc
   "customerId": 7,
@@ -62,10 +66,10 @@ thống với người có quyền xem mọi kho. Truyền kho ngoài phạm vi 
 | 63 | `GET /reports/import-export` | `from`, `to` (mặc định 30 ngày), `importBy=supplier\|product\|warehouse\|total`, `exportBy=customer\|product\|warehouse\|employee\|total` | ADMIN, MANAGER, ACCOUNTANT |
 | 64 | `GET /reports/revenue` | `period=day\|week\|month\|quarter\|year`, `by=total\|product\|customer\|employee\|warehouse`, `from`, `to`, `limit` | ADMIN, MANAGER, ACCOUNTANT |
 | 65 | `GET /reports/profit` | như #64, nhóm lãi cao nhất trước | ADMIN, MANAGER, ACCOUNTANT |
-| 66 | `GET /reports/rentals` | `from`, `to`, `state=RETURNED\|NOT_RETURNED\|OVERDUE`, `rentalType=RENT\|LOAN` | ADMIN, MANAGER, ACCOUNTANT |
+| 66 | `GET /reports/rentals` | `from`, `to`, `state=RETURNED\|NOT_RETURNED\|OVERDUE`, `rentalType=RENT\|LOAN` (kết quả có `truncated` khi chạm 2000 hợp đồng) | ADMIN, MANAGER, ACCOUNTANT |
 | 67 | `GET /reports/debts` | `overdueDays` (bỏ trống = DEBT_OVERDUE_DAYS), `limit` | ADMIN, MANAGER, ACCOUNTANT |
 | 68 | `GET /reports/warehouses/compare` | `date` (tồn), `from`, `to` (doanh thu, mặc định đầu tháng) | ADMIN, MANAGER, ACCOUNTANT |
-| 69 | `GET /reports/transfers` | `from`, `to`, `fromWarehouseId`, `toWarehouseId`, `productId`, `statuses`, `overdueDays` | ADMIN, MANAGER, ACCOUNTANT |
+| 69 | `GET /reports/transfers` | `from`, `to`, `fromWarehouseId`, `toWarehouseId`, `productId`, `statuses=PENDING\|APPROVED\|IN_TRANSIT\|RECEIVED\|DISCREPANCY\|COMPLETED\|CANCELLED`, `overdueDays` (bỏ trống = TRANSFER_OVERDUE_DAYS) | ADMIN, MANAGER, ACCOUNTANT |
 | 70 | `GET /dashboard` | `days` (mặc định 7) | đăng nhập |
 
 Ghi chú:
@@ -74,4 +78,13 @@ Ghi chú:
 - #64/#65: doanh thu = SALE + RENT + RETURN_FEE + REFUND (REFUND là số âm). `bySourceType` tách riêng từng loại.
 - #67, #70: khi một service nguồn lỗi, báo cáo vẫn trả các phần còn lại, còn tên service lỗi nằm trong `unavailable`.
 - Ngưỡng tồn tối thiểu: ngưỡng riêng của kho (`product_warehouse_settings`) được ưu tiên. Kho không đặt riêng thì
-  dùng ngưỡng chung `products.min_stock` của catalog, và chỉ xét ở những kho đã có dòng tồn của sản phẩm.
+  dùng ngưỡng chung `products.min_stock` của catalog, và chỉ xét ở những kho đã có dòng tồn của sản phẩm. Ngưỡng chung
+  cache 2 phút theo tenant, timeout gọi catalog 2 s / 3 s. Catalog lỗi: `GET /stocks/low` chỉ trả theo ngưỡng riêng
+  và có `meta.generalThresholdUnavailable = true`; `/internal/alerts` trả 503 để report-service giữ nguyên cảnh báo.
+- Lỗi 4xx của service nguồn (vd `TENANT_NOT_FOUND`) được trả lại đúng mã; chỉ lỗi 5xx / mất kết nối mới thành 503.
+
+## 3. Còn chờ chốt với Quân (T41)
+
+- `/internal/rentals/report` tính `outstanding = total_rent + penalty − paid`. Nếu T41 ghi `total_rent` là tiền thuê
+  dự tính cho cả hợp đồng ngay lúc lập, hợp đồng còn hạn sẽ hiện "nợ" cả phần chưa tới hạn ở báo cáo công nợ #67.
+  Đề xuất: `total_rent` = tiền thuê đã phát sinh (cộng dần mỗi lượt trả), khớp với cách PR #16 đang tính.

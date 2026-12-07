@@ -58,7 +58,9 @@ public class InternalRentalReportController {
     }
 
     @Operation(summary = "Hợp đồng thuê / mượn (không tính đã hủy) kèm dòng hàng, tình trạng trả và tiền chưa thu. "
-            + "warehouseIds = kho xuất trong phạm vi người xem (bỏ trống = mọi kho); from / to lọc theo ngày bắt đầu")
+            + "warehouseIds = kho xuất trong phạm vi người xem (bỏ trống = mọi kho); from / to lọc theo ngày bắt đầu; "
+            + "returnedFrom: hợp đồng đã trả hết chỉ lấy nếu bắt đầu từ ngày này (hợp đồng còn mở luôn lấy). "
+            + "Mọi điều kiện lọc chạy trong SQL trước LIMIT")
     @GetMapping("/report")
     @Transactional(readOnly = true)
     public ApiResponse<List<Contract>> report(@RequestParam(required = false) List<Integer> warehouseIds,
@@ -67,20 +69,25 @@ public class InternalRentalReportController {
             @RequestParam(defaultValue = "false") boolean unpaidOnly,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate returnedFrom,
             @RequestParam(defaultValue = "1000") @Min(1) @Max(5000) int limit) {
         if (warehouseIds != null && warehouseIds.isEmpty()) {
             return ApiResponse.ok(List.of());
         }
         LocalDate today = LocalDate.now(ZONE);
-        List<Contract> contracts = contracts(warehouseIds, rentalType, unpaidOnly, from, to, limit, today);
-        if (state != null) {
-            contracts = contracts.stream().filter(c -> c.state() == state).toList();
-        }
-        return ApiResponse.ok(contracts);
+        return ApiResponse.ok(contracts(warehouseIds, rentalType, state, unpaidOnly, from, to, returnedFrom, limit,
+                today));
     }
 
-    List<Contract> contracts(Collection<Integer> warehouseIds, String rentalType, boolean unpaidOnly, LocalDate from,
-            LocalDate to, int limit, LocalDate today) {
+    /** Đã trả hết – phải giữ giống {@link #state}: trạng thái RETURNED, hoặc có dòng hàng và mọi dòng đã trả đủ. */
+    static final String RETURNED_SQL = """
+            (c.status = 'RETURNED'
+             OR (EXISTS (SELECT 1 FROM rental_items ri WHERE ri.contract_id = c.id)
+                 AND NOT EXISTS (SELECT 1 FROM rental_items ri WHERE ri.contract_id = c.id
+                                    AND ri.returned_qty < ri.qty)))""";
+
+    List<Contract> contracts(Collection<Integer> warehouseIds, String rentalType, ReturnState state,
+            boolean unpaidOnly, LocalDate from, LocalDate to, LocalDate returnedFrom, int limit, LocalDate today) {
         StringBuilder sql = new StringBuilder("""
                 SELECT c.id, c.code, c.rental_type, c.warehouse_id, c.customer_id,
                        JSON_UNQUOTE(JSON_EXTRACT(c.customer_snapshot, '$.name')) AS customer_name,
@@ -108,6 +115,18 @@ public class InternalRentalReportController {
         if (to != null) {
             sql.append(" AND c.start_date <= :to");
             p.addValue("to", Date.valueOf(to));
+        }
+        // lọc tình trạng trong SQL (trước LIMIT) để hợp đồng cũ quá hạn không bị cắt mất
+        if (state == ReturnState.RETURNED) {
+            sql.append(" AND ").append(RETURNED_SQL);
+        } else if (state != null) {
+            sql.append(" AND NOT ").append(RETURNED_SQL)
+                    .append(state == ReturnState.OVERDUE ? " AND c.due_date < :today" : " AND c.due_date >= :today");
+            p.addValue("today", Date.valueOf(today));
+        }
+        if (returnedFrom != null) {
+            sql.append(" AND (c.start_date >= :returnedFrom OR NOT ").append(RETURNED_SQL).append(")");
+            p.addValue("returnedFrom", Date.valueOf(returnedFrom));
         }
         sql.append(" ORDER BY c.start_date DESC, c.id DESC LIMIT :limit");
         p.addValue("limit", limit);

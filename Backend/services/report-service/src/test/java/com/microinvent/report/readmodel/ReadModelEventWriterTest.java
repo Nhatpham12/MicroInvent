@@ -220,4 +220,36 @@ class ReadModelEventWriterTest {
                 Instant.now(), p), Map.of())).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("returnDate");
     }
+
+    @Test
+    void negativeNumbersInReturnEventsGoToDlq() {
+        Map<String, Object> ret = new HashMap<>();
+        ret.put("returnId", 33);
+        ret.put("warehouseId", 3);
+        ret.put("returnDate", "2026-12-06");
+        ret.put("lines", List.of(Map.of("productId", 5, "qty", -5, "unitPrice", "200000")));
+        assertThatThrownBy(() -> writer.write(new DomainEvent("s3", "return.completed", "tigernet", "33",
+                Instant.now(), ret), Map.of())).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("qty");
+        ret.put("lines", List.of(Map.of("productId", 5, "qty", 1, "unitPrice", "-200000")));
+        assertThatThrownBy(() -> writer.write(new DomainEvent("s4", "return.completed", "tigernet", "33",
+                Instant.now(), ret), Map.of())).hasMessageContaining("unitPrice");
+        ret.put("lines", List.of(Map.of("productId", 5, "qty", 1, "unitPrice", "200000")));
+        ret.put("feeAmount", "-1");
+        assertThatThrownBy(() -> writer.write(new DomainEvent("s5", "return.completed", "tigernet", "33",
+                Instant.now(), ret), Map.of())).hasMessageContaining("feeAmount");
+
+        Map<String, Object> rent = new HashMap<>();
+        rent.put("returnId", 23);
+        rent.put("rentalType", "RENT");
+        rent.put("warehouseId", 1);
+        rent.put("returnDate", "2026-12-05");
+        rent.put("lines", List.of(Map.of("productId", 5, "qty", 1, "rentAmount", "-100000")));
+        assertThatThrownBy(() -> writer.write(new DomainEvent("r3", "rental.returned", "tigernet", "23",
+                Instant.now(), rent), Map.of())).hasMessageContaining("rentAmount");
+        rent.put("lines", List.of(Map.of("productId", 5, "qty", 1, "rentAmount", "100000")));
+        rent.put("penaltyAmount", "-500000");
+        assertThatThrownBy(() -> writer.write(new DomainEvent("r4", "rental.returned", "tigernet", "23",
+                Instant.now(), rent), Map.of())).hasMessageContaining("penaltyAmount");
+    }
 }

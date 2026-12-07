@@ -6,6 +6,7 @@ import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.ApiResponse;
 import com.microinvent.inventory.repository.ReportSourceDao;
 import com.microinvent.inventory.service.InventoryAlertService;
+import com.microinvent.inventory.service.TransferOverdueSettings;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
@@ -34,11 +35,14 @@ public class InternalReportSourceController {
     private final InventoryAlertService alerts;
     private final ReportSourceDao dao;
     private final Clock clock;
+    private final TransferOverdueSettings overdueSettings;
 
-    public InternalReportSourceController(InventoryAlertService alerts, ReportSourceDao dao, Clock clock) {
+    public InternalReportSourceController(InventoryAlertService alerts, ReportSourceDao dao, Clock clock,
+            TransferOverdueSettings overdueSettings) {
         this.alerts = alerts;
         this.dao = dao;
         this.clock = clock;
+        this.overdueSettings = overdueSettings;
     }
 
     @Operation(summary = "Cảnh báo hiện có: tồn dưới ngưỡng, giữ hàng sắp hết hạn, chuyển kho quá hạn / sai lệch, "
@@ -84,7 +88,10 @@ public class InternalReportSourceController {
         return ApiResponse.ok(dao.warehouses());
     }
 
-    /** @param overdue đang chuyển mà đã qua ngày dự kiến (không ghi dự kiến: đi quá overdueDays ngày) */
+    /**
+     * @param overdue đang chuyển mà đã qua ngày dự kiến (không ghi dự kiến: đi quá overdueDays ngày, mặc định cấu hình
+     *                TRANSFER_OVERDUE_DAYS giống màn chuyển kho và cảnh báo TRANSFER_OVERDUE)
+     */
     public record TransferReport(ReportSourceDao.TransferReportRow transfer, boolean overdue,
             List<ReportSourceDao.TransferItemRow> items) {
     }
@@ -92,7 +99,7 @@ public class InternalReportSourceController {
     @Operation(summary = "Lịch sử điều chuyển (không tính nháp) kèm dòng hàng: lọc ngày tạo, kho đi / đến, trạng thái, "
             + "sản phẩm; warehouseIds = phạm vi kho của người xem (bỏ trống = mọi kho)")
     @GetMapping("/report/transfers")
-    @Transactional(readOnly = true)
+    // không mở transaction: TRANSFER_OVERDUE_DAYS có thể phải hỏi identity, không giữ connection lúc chờ
     public ApiResponse<List<TransferReport>> transfers(
             @RequestParam(required = false) List<Integer> warehouseIds,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -101,15 +108,16 @@ public class InternalReportSourceController {
             @RequestParam(required = false) Integer toWarehouseId,
             @RequestParam(required = false) List<String> statuses,
             @RequestParam(required = false) Integer productId,
-            @RequestParam(defaultValue = "3") @Min(1) @Max(365) int overdueDays,
+            @RequestParam(required = false) @Min(1) @Max(365) Integer overdueDays,
             @RequestParam(defaultValue = "500") @Min(1) @Max(2000) int limit) {
+        int days = overdueDays != null ? overdueDays : overdueSettings.days();
         List<ReportSourceDao.TransferReportRow> rows = dao.transferHistory(warehouseIds, from, to, fromWarehouseId,
                 toWarehouseId, statuses, productId, limit);
         Map<Integer, List<ReportSourceDao.TransferItemRow>> items = dao.transferItems(
                 rows.stream().map(ReportSourceDao.TransferReportRow::id).toList()).stream()
                 .collect(Collectors.groupingBy(ReportSourceDao.TransferItemRow::transferId));
         LocalDateTime now = LocalDateTime.now(clock);
-        return ApiResponse.ok(rows.stream().map(t -> new TransferReport(t, isOverdue(t, now, overdueDays),
+        return ApiResponse.ok(rows.stream().map(t -> new TransferReport(t, isOverdue(t, now, days),
                 items.getOrDefault(t.id(), List.of()))).toList());
     }
 
