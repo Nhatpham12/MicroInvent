@@ -401,6 +401,7 @@ components:
           type: number
         totalRent:
           type: number
+          description: "Tiền thuê đã phát sinh tới hôm nay: Σ tiền đã chốt ở các lượt trả (SL × giá/ngày × số ngày từ ngày bắt đầu tới ngày trả, không quá hạn trả, tối thiểu 1 ngày) + phần chưa trả tính tới min(hôm nay, hạn trả). Trả sớm chỉ tính những ngày đã thuê; quá hạn tính phạt riêng."
         penaltyAmount:
           type: number
         paidAmount:

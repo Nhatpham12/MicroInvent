@@ -54,6 +54,8 @@ import org.springframework.util.StringUtils;
  * {@code penalty-grace-days} (10) ngày trở lên thì phạt = số ngày quá hạn × giá thuê/ngày × số lượng trả, trừ vào cọc
  * còn lại.</li>
  * <li>Hủy: chỉ khi chưa trả lần nào – nhận lại toàn bộ hàng về kho xuất (ghi 1 phiếu trả, không phạt).</li>
+ * <li>Tiền thuê theo ngày thực: mỗi lượt trả chốt SL × giá/ngày × số ngày từ ngày bắt đầu tới ngày trả (không quá
+ * hạn trả, tối thiểu 1 ngày) – trả sớm chỉ trả tiền những ngày đã thuê. total_rent = Σ tiền đã chốt.</li>
  * </ul>
  */
 @Service
@@ -180,7 +182,7 @@ public class RentalService {
                     : l.serials().stream().map(String::trim).toList());
             c.getItems().add(i);
         }
-        recalcRent(c);
+        checkContractRent(c);
         contracts.saveAndFlush(c); // cần id phiếu làm refId khi giữ hàng
 
         Integer id = c.getId();
@@ -194,7 +196,19 @@ public class RentalService {
         inventoryCall(() -> inventory.reserve(key + ":reserve", reserve));
         InventoryClient.CommitRequest commit = new InventoryClient.CommitRequest(REF_TYPE, id, currentUserId(),
                 c.getRentalType().name());
-        JsonNode result = inventoryCall(() -> inventory.commit(key + ":commit", commit));
+        JsonNode result;
+        try {
+            result = inventoryCall(() -> inventory.commit(key + ":commit", commit));
+        } catch (BusinessException ex) {
+            if (ex.getCode() == ErrorCode.SERVICE_UNAVAILABLE) {
+                // Gọi lại hết số lần chờ mà vẫn không biết kết quả: chỉ nhả được hàng giữ. Nếu thật ra kho đã trừ thì
+                // hàng nằm ở "đang cho thuê" mà không có phiếu → cần đối chiếu tay.
+                log.error("Phiếu thuê {} (kho {}): không biết inventory đã trừ tồn hay chưa (khóa {}:commit), chỉ nhả "
+                        + "hàng giữ. Kiểm tra nhật ký kho refType RENTAL, refId {}; đã trừ thì nhận lại hàng bằng tay",
+                        id, c.getWarehouseId(), key, id);
+            }
+            throw ex;
+        }
         committed.set(true);
         Map<Integer, BigDecimal> unitCost = new HashMap<>();
         for (JsonNode u : result.path("data").path("unitCosts")) {
@@ -274,7 +288,7 @@ public class RentalService {
     // ------------------------------------------------------------------ sửa / gia hạn
 
     /**
-     * Gia hạn / đổi hạn trả, tiền cọc, ghi chú khi phiếu còn mở; tiền thuê tính lại theo hạn mới cho phần chưa trả
+     * Gia hạn / đổi hạn trả, tiền cọc, ghi chú khi phiếu còn mở. Hạn mới chỉ đổi số ngày tính tiền của phần chưa trả
      * (phần đã trả giữ tiền thuê đã chốt lúc trả).
      */
     public RentalResponse update(Integer id, RentalUpdateRequest req) {
@@ -291,7 +305,7 @@ public class RentalService {
                 }
             });
             c.setDueDate(req.dueDate());
-            recalcRent(c);
+            checkContractRent(c);
         }
         if (req.depositAmount() != null) {
             if (req.depositAmount().compareTo(c.getDepositDeducted()) < 0) {
@@ -397,7 +411,7 @@ public class RentalService {
         checkAmount("returnDate", "Tổng tiền phạt", c.getPenaltyAmount().add(penalty));
         BigDecimal depositLeft = c.getDepositAmount().subtract(c.getDepositDeducted());
         BigDecimal deducted = penalty.min(depositLeft.max(BigDecimal.ZERO));
-        long days = ChronoUnit.DAYS.between(c.getStartDate(), c.getDueDate());
+        long days = c.rentDays(date); // trả sớm chỉ tính tới ngày trả; trả trễ tính tới hạn, phần quá hạn là phạt
         int seq = c.getReturns().size() + 1;
 
         RentalReturn r = new RentalReturn();
@@ -594,18 +608,24 @@ public class RentalService {
     // ------------------------------------------------------------------ tiện ích
 
     /**
-     * Tiền thuê = Σ tiền thuê đã chốt ở các lượt trả + SL chưa trả × giá thuê/ngày × số ngày (từ ngày bắt đầu tới hạn
-     * trả hiện tại). Gia hạn sau khi trả một phần chỉ đổi phần chưa trả; hủy phiếu → 0.
+     * total_rent = Σ tiền thuê đã chốt ở các lượt trả (hủy phiếu → 0). Phần chưa trả tính lúc đọc
+     * ({@link RentalContract#accruedRent}), vì nó tăng theo ngày.
      */
     static void recalcRent(RentalContract c) {
+        c.setTotalRent(c.getReturns().stream().flatMap(r -> r.getItems().stream())
+                .map(RentalReturnItem::getRentAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    /**
+     * Tiền thuê nếu thuê đủ tới hạn trả (mức cao nhất một phiếu có thể chốt, chưa kể phạt) không được vượt cột
+     * DECIMAL(18,2) – chặn từ lúc lập / gia hạn (400) thay vì lỗi lúc trả hàng.
+     */
+    static void checkContractRent(RentalContract c) {
         long days = ChronoUnit.DAYS.between(c.getStartDate(), c.getDueDate());
-        BigDecimal returned = c.getReturns().stream().flatMap(r -> r.getItems().stream())
-                .map(RentalReturnItem::getRentAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal total = c.getItems().stream()
+        BigDecimal max = c.getItems().stream()
                 .map(i -> i.getDailyRate().multiply(BigDecimal.valueOf((long) i.remaining() * days)))
-                .reduce(returned, BigDecimal::add);
-        checkAmount("dueDate", "Tổng tiền thuê", total);
-        c.setTotalRent(total);
+                .reduce(c.getTotalRent(), BigDecimal::add);
+        checkAmount("dueDate", "Tổng tiền thuê", max);
     }
 
     /** Lớn nhất của cột tiền DECIMAL(18,2). */
