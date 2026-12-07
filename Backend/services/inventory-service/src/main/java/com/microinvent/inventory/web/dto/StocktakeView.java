@@ -16,16 +16,17 @@ public record StocktakeView(Integer id, String code, Integer warehouseId, String
         LocalDateTime updatedAt, int totalLines, int countedLines, int diffLines, List<Item> items) {
 
     /**
+     * {@code systemQty}: tồn thực lúc lập phiếu, ghi lại theo tồn lúc đếm ({@code countedAt}).
      * {@code diffQty} = actualQty − systemQty (null khi chưa đếm). {@code adjustedQty}: số tồn thực đã cộng / trừ lúc
      * duyệt. {@code serialsMissing} / {@code serialsFound}: serial ghi nhận mất / tìm lại lúc duyệt.
      */
     public record Item(Long id, Integer productId, Map<String, Object> productSnapshot, boolean hasSerial,
-            int systemQty, Integer actualQty, Integer diffQty, Integer adjustedQty, List<String> scannedSerials,
-            List<String> serialsMissing, List<String> serialsFound, String note) {
+            int systemQty, Integer actualQty, LocalDateTime countedAt, Integer diffQty, Integer adjustedQty,
+            List<String> scannedSerials, List<String> serialsMissing, List<String> serialsFound, String note) {
 
         static Item of(StocktakeItem i) {
             return new Item(i.getId(), i.getProductId(), i.getProductSnapshot(), i.isHasSerial(), i.getSystemQty(),
-                    i.getActualQty(), i.diffQty(), i.getAdjustedQty(), nz(i.getScannedSerials()),
+                    i.getActualQty(), i.getCountedAt(), i.diffQty(), i.getAdjustedQty(), nz(i.getScannedSerials()),
                     nz(i.getSerialsMissing()), nz(i.getSerialsFound()), i.getNote());
         }
     }

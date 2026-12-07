@@ -635,7 +635,8 @@ paths:
       tags: [Stocktakes]
       summary: Nhập số lượng thực tế / serial quét được (STOREKEEPER) → COUNTING
       description: |
-        Chỉ ghi các dòng gửi lên (gửi lại thì ghi đè). Hàng không serial: bắt buộc `actualQty`.
+        Chỉ ghi các dòng gửi lên (gửi lại thì ghi đè). Mỗi dòng ghi lại `systemQty` = tồn thực lúc đếm (và serial đang ở
+        kho lúc đếm) – phiếu không khóa kho vẫn có giao dịch từ lúc lập phiếu. Hàng không serial: bắt buộc `actualQty`.
         Hàng có serial: bắt buộc `scannedSerials` (rỗng = đếm được 0), số đếm = số serial; serial phải đang ở kho
         này hoặc đã ghi nhận mất (LOST), không lặp giữa các dòng. Sai → 400.
       parameters: [{ $ref: '#/components/parameters/Id' }]
@@ -682,8 +683,10 @@ paths:
       tags: [Stocktakes]
       summary: Duyệt (MANAGER) → điều chỉnh tồn (nhật ký ADJUST, ref STOCKTAKE), mở khóa kho → COMPLETED
       description: |
-        Hàng không serial: cộng / trừ `actualQty − systemQty` vào tồn hiện tại. Hàng có serial: so serial quét với serial
-        đang ở kho lúc duyệt – không quét thấy → LOST (trừ tồn), serial LOST quét thấy → về kho (cộng tồn).
+        Hàng không serial: cộng / trừ `actualQty − systemQty` (systemQty = tồn lúc đếm) vào tồn hiện tại – giao dịch sau
+        lúc đếm không bị tính 2 lần. Hàng có serial: serial ở kho lúc đếm mà không quét thấy và vẫn còn ở kho → LOST (trừ
+        tồn); serial LOST lúc đếm mà quét thấy → về kho (cộng tồn); serial nhập sau lúc đếm không bị đụng.
+        Nhật ký ADJUST 1 dòng / serial. Ghi event `stocktake.completed` và `audit.log` (outbox).
         409 nếu tồn sau điều chỉnh thấp hơn hàng đang giữ + hỏng, hoặc serial đang giữ cho chứng từ mà không quét thấy.
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
@@ -1362,6 +1365,7 @@ components:
             status: { $ref: '#/components/schemas/WarehouseStatus' }
             isDefault: { type: boolean }
             isStocktakeLocked: { type: boolean }
+            openStocktakeCode: { type: string, nullable: true, description: Mã phiếu kiểm kê đang mở của kho (kho khóa vì phiếu nào) }
             createdAt: { type: string, format: date-time }
             updatedAt: { type: string, format: date-time }
     WarehouseSummary:
@@ -1487,7 +1491,8 @@ components:
               productId: { type: integer }
               productSnapshot: { type: object, nullable: true, description: 'code, name, unit lúc lập phiếu' }
               hasSerial: { type: boolean }
-              systemQty: { type: integer }
+              systemQty: { type: integer, description: 'Tồn thực lúc lập phiếu, ghi lại theo tồn lúc đếm (countedAt)' }
+              countedAt: { type: string, format: date-time, nullable: true }
               actualQty: { type: integer, nullable: true }
               diffQty: { type: integer, nullable: true, description: actualQty − systemQty }
               adjustedQty: { type: integer, nullable: true, description: Số tồn thực đã cộng / trừ lúc duyệt }
