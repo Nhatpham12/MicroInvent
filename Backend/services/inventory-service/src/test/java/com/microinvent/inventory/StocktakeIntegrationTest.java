@@ -29,7 +29,9 @@ import com.microinvent.inventory.repository.WarehouseRepository;
 import com.microinvent.inventory.service.HoldService;
 import com.microinvent.inventory.service.InternalStockService;
 import com.microinvent.inventory.service.StocktakeService;
+import com.microinvent.inventory.service.WarehouseService;
 import com.microinvent.inventory.web.dto.HoldRequest;
+import com.microinvent.inventory.web.dto.StockCommitRequest;
 import com.microinvent.inventory.web.dto.StockReceiveRequest;
 import com.microinvent.inventory.web.dto.StockReserveRequest;
 import com.microinvent.inventory.web.dto.StocktakeItemsRequest;
@@ -107,6 +109,8 @@ class StocktakeIntegrationTest {
     InternalStockService stock;
     @Autowired
     HoldService holdService;
+    @Autowired
+    WarehouseService warehouseService;
     @Autowired
     WarehouseRepository warehouses;
     @Autowired
@@ -223,18 +227,97 @@ class StocktakeIntegrationTest {
         assertThat(bal(serial).getAvgCost()).isEqualByComparingTo("300");
     }
 
+    /** Review #26 🟠1: phiếu không khóa – phần lệch so với tồn lúc đếm, giao dịch trong lúc kiểm không bị tính 2 lần. */
     @Test
-    void unlockedStocktakeAppliesDifferenceToCurrentStock() {
+    void unlockedStocktakeComparesWithStockAtCountingTime() {
         int plain = PRODUCT.getAndIncrement();
         receive(plain, 10, null, "100");
         StocktakeView s = stocktakes.create(new StocktakeRequest(wh, null, false, null));
         assertThat(locked(wh)).isFalse();
-        receive(plain, 5, null, "100"); // không khóa: vẫn nhập được trong lúc kiểm
+        receive(plain, 5, null, "100"); // không khóa: vẫn nhập được trong lúc kiểm, tồn 15
 
-        stocktakes.updateItems(s.id(), counts(plain, 9, null)); // đếm theo thời điểm chụp: thiếu 1
+        StocktakeView counted = stocktakes.updateItems(s.id(), counts(plain, 14, null)); // kệ có 14: thiếu 1
+        assertThat(counted.items().get(0).systemQty()).isEqualTo(15);
+        assertThat(counted.items().get(0).diffQty()).isEqualTo(-1);
+        assertThat(counted.items().get(0).countedAt()).isNotNull();
+        receive(plain, 2, null, "100"); // nhập sau lúc đếm, trước lúc duyệt: hệ thống 17
         stocktakes.submit(s.id());
         stocktakes.approve(s.id());
-        assertThat(bal(plain).getQtyOnHand()).isEqualTo(14);
+        assertThat(bal(plain).getQtyOnHand()).isEqualTo(16); // 14 trên kệ lúc đếm + 2 nhập sau
+    }
+
+    /** Ví dụ trong review: tồn 10, lập phiếu, xuất bán 3, đếm kệ được 7 → tồn sau duyệt 7 (không phải 4). */
+    @Test
+    void saleDuringUnlockedStocktakeIsNotDeductedTwice() {
+        int plain = PRODUCT.getAndIncrement();
+        receive(plain, 10, null, "100");
+        StocktakeView s = stocktakes.create(new StocktakeRequest(wh, null, false, null));
+        int slip = REF.getAndIncrement();
+        stock.reserve(new StockReserveRequest(wh, StockHold.RefType.EXPORT_SLIP, slip, 1, null, null,
+                List.of(new StockReserveRequest.Line(plain, 3, null))));
+        stock.commit(new StockCommitRequest(StockHold.RefType.EXPORT_SLIP, slip, 1, StockMovement.Type.EXPORT));
+        stocktakes.updateItems(s.id(), counts(plain, 7, null));
+        stocktakes.submit(s.id());
+        StocktakeView done = stocktakes.approve(s.id());
+        assertThat(done.items().get(0).adjustedQty()).isZero();
+        assertThat(bal(plain).getQtyOnHand()).isEqualTo(7);
+        assertThat(adjustments(s.id())).isEmpty();
+    }
+
+    /**
+     * Review #26 🟠1, hàng serial: serial nhập sau lúc quét không bị ghi LOST; serial đã quét rồi xuất đi trước lúc duyệt
+     * không bị đụng; chỉ serial ở kho lúc quét mà không quét thấy mới LOST.
+     */
+    @Test
+    void unlockedSerialStocktakeOnlyLosesSerialsPresentAtScanTime() {
+        int serial = serialProduct();
+        receive(serial, 3, serials(serial, 1, 2, 3), "200");
+        StocktakeView s = stocktakes.create(new StocktakeRequest(wh, List.of(serial), false, null));
+        // quét được 1, 2; số 3 không thấy
+        stocktakes.updateItems(s.id(), counts(serial, null, List.of("S-" + serial + "-1", "S-" + serial + "-2")));
+        receive(serial, 1, serials(serial, 4), "200"); // nhập sau lúc quét
+        int slip = REF.getAndIncrement(); // bán số 1 sau lúc quét
+        stock.reserve(new StockReserveRequest(wh, StockHold.RefType.EXPORT_SLIP, slip, 1, null, null,
+                List.of(new StockReserveRequest.Line(serial, 1, List.of("S-" + serial + "-1")))));
+        stock.commit(new StockCommitRequest(StockHold.RefType.EXPORT_SLIP, slip, 1, StockMovement.Type.EXPORT));
+        stocktakes.submit(s.id());
+        StocktakeView done = stocktakes.approve(s.id());
+
+        assertThat(done.items().get(0).serialsMissing()).containsExactly("S-" + serial + "-3");
+        assertThat(done.items().get(0).serialsFound()).isEmpty();
+        assertThat(item("S-" + serial + "-3").getStatus()).isEqualTo(StockItem.Status.LOST);
+        assertThat(item("S-" + serial + "-4").getStatus()).isEqualTo(StockItem.Status.AVAILABLE);
+        assertThat(item("S-" + serial + "-1").getStatus()).isEqualTo(StockItem.Status.SOLD);
+        assertThat(bal(serial).getQtyOnHand()).isEqualTo(2); // số 2 và số 4
+    }
+
+    /** Review #26 🟢: nhật ký 1 dòng / serial, event stocktake.completed + audit.log, màn kho hiện mã phiếu đang mở. */
+    @Test
+    void approveWritesOneMovementPerSerialAndEvents() {
+        int serial = serialProduct();
+        receive(serial, 3, serials(serial, 1, 2, 3), "200");
+        StocktakeView s = stocktakes.create(new StocktakeRequest(wh, null, true, null));
+        assertThat(warehouseService.detail(wh).openStocktakeCode()).isEqualTo(s.code());
+        assertThat(warehouseService.detail(wh).isStocktakeLocked()).isTrue();
+        stocktakes.updateItems(s.id(), counts(serial, null, List.of("S-" + serial + "-1")));
+        stocktakes.submit(s.id());
+        stocktakes.approve(s.id());
+
+        List<StockMovement> adj = adjustments(s.id());
+        assertThat(adj).hasSize(2).allMatch(m -> m.getQtyChange() == -1 && m.getStockItemId() != null);
+        assertThat(adj).extracting(StockMovement::getStockItemId).containsExactlyInAnyOrder(
+                item("S-" + serial + "-2").getId(), item("S-" + serial + "-3").getId());
+        assertThat(adj).extracting(StockMovement::getQtyAfter).containsExactly(2, 1);
+
+        List<Map<String, Object>> events = jdbc.queryForList("""
+                SELECT event_type, aggregate_type, payload FROM outbox_events
+                WHERE aggregate_type = 'STOCKTAKE' AND aggregate_id = ? ORDER BY id""", s.id());
+        assertThat(events).extracting(e -> e.get("event_type")).containsExactly("stocktake.completed", "audit.log");
+        assertThat(String.valueOf(events.get(0).get("payload"))).contains("\"diffLines\": 1")
+                .contains("\"totalDiffValue\": -400");
+        assertThat(String.valueOf(events.get(1).get("payload"))).contains("\"action\": \"APPROVE\"")
+                .contains("\"entity\": \"STOCKTAKE\"");
+        assertThat(warehouseService.detail(wh).openStocktakeCode()).isNull();
     }
 
     @Test

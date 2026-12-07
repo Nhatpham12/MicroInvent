@@ -3,6 +3,8 @@ package com.microinvent.inventory.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
+import com.microinvent.common.event.AuditPayload;
+import com.microinvent.common.event.EventTypes;
 import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.PageResponse;
@@ -20,8 +22,8 @@ import com.microinvent.inventory.repository.WarehouseRepository;
 import com.microinvent.inventory.web.dto.StocktakeItemsRequest;
 import com.microinvent.inventory.web.dto.StocktakeRequest;
 import com.microinvent.inventory.web.dto.StocktakeView;
+import com.microinvent.tenant.outbox.OutboxWriter;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -45,10 +47,14 @@ import org.springframework.util.StringUtils;
  * <ul>
  * <li>Lập phiếu: chụp tồn thực (qty_on_hand – gồm hàng giữ / hỏng, không gồm hàng đang chuyển đến) của từng sản phẩm;
  * tùy chọn khóa giao dịch kho. Mỗi kho chỉ 1 phiếu đang mở.</li>
- * <li>Nhập số đếm: hàng không serial nhập số lượng; hàng có serial quét serial (số đếm = số serial).</li>
- * <li>Duyệt: điều chỉnh tồn thực (nhật ký ADJUST, ref STOCKTAKE) rồi mở khóa kho. Hàng không serial cộng / trừ đúng
- * phần lệch (số đếm − số chụp) vào tồn hiện tại. Hàng có serial so serial quét với serial đang ở kho lúc duyệt:
- * không quét thấy → ghi nhận mất (LOST), quét thấy serial đã mất → nhập lại kho.</li>
+ * <li>Nhập số đếm: hàng không serial nhập số lượng; hàng có serial quét serial (số đếm = số serial). Mỗi dòng ghi
+ * lại số hệ thống = tồn thực lúc đếm, hàng có serial ghi thêm các serial đang ở kho lúc đếm. Phiếu không khóa kho vẫn
+ * có giao dịch giữa lúc lập phiếu và lúc đếm; số đếm phản ánh kệ lúc đếm nên phải so với tồn lúc đếm.</li>
+ * <li>Duyệt: điều chỉnh tồn thực (nhật ký ADJUST, ref STOCKTAKE, hàng serial 1 dòng / serial), mở khóa kho, ghi event
+ * {@code stocktake.completed} và nhật ký thao tác. Hàng không serial cộng / trừ (số đếm − số lúc đếm) vào tồn hiện tại –
+ * giao dịch sau lúc đếm đã nằm trong tồn hiện tại nên không bị tính 2 lần. Hàng có serial: serial ở kho lúc đếm mà
+ * không quét thấy và vẫn còn ở kho → LOST; serial đã LOST lúc đếm mà quét thấy → nhập lại kho. Serial nhập sau lúc
+ * đếm, hoặc quét thấy rồi xuất đi sau đó, không bị đụng tới.</li>
  * <li>Hủy: mở khóa kho, không đổi tồn.</li>
  * </ul>
  * Khóa giao dịch: lập / duyệt / hủy khóa X dòng kho; mọi thao tác đổi tồn thực khóa S dòng kho trước khi khóa dòng tồn
@@ -60,6 +66,8 @@ import org.springframework.util.StringUtils;
 public class StocktakeService {
 
     static final String PREFIX = "PKK";
+    static final String AGGREGATE = "STOCKTAKE";
+    static final String SERVICE = "inventory-service";
     /** Giới hạn id mỗi lần gọi POST /internal/products/batch của catalog-service. */
     private static final int CATALOG_BATCH = 500;
     private static final Set<StockItem.Status> IN_WAREHOUSE = Set.of(StockItem.Status.AVAILABLE,
@@ -71,17 +79,19 @@ public class StocktakeService {
     private final StockItemRepository items;
     private final StockMovementRepository movements;
     private final CatalogClient catalog;
+    private final OutboxWriter outbox;
     private final Clock clock;
 
     public StocktakeService(StocktakeRepository stocktakes, WarehouseRepository warehouses,
             StockBalanceRepository balances, StockItemRepository items, StockMovementRepository movements,
-            CatalogClient catalog, Clock clock) {
+            CatalogClient catalog, OutboxWriter outbox, Clock clock) {
         this.stocktakes = stocktakes;
         this.warehouses = warehouses;
         this.balances = balances;
         this.items = items;
         this.movements = movements;
         this.catalog = catalog;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -172,7 +182,11 @@ public class StocktakeService {
 
     // ------------------------------------------------------------------ nhập số đếm
 
-    /** DRAFT / COUNTING → COUNTING. Chỉ ghi các dòng gửi lên; gửi lại 1 dòng thì ghi đè số đếm cũ. */
+    /**
+     * DRAFT / COUNTING → COUNTING. Chỉ ghi các dòng gửi lên; gửi lại 1 dòng thì ghi đè số đếm cũ và lấy lại số hệ thống.
+     * READ COMMITTED: số hệ thống / serial ở kho đọc theo lúc đếm, không theo snapshot đầu transaction.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public StocktakeView updateItems(Integer id, StocktakeItemsRequest req) {
         Stocktake s = lock(id);
         checkAccess(s.getWarehouseId());
@@ -217,11 +231,17 @@ public class StocktakeService {
         }
         checkScannedSerials(s, byProduct, serialsByProduct);
 
+        LocalDateTime now = LocalDateTime.now(clock);
         for (StocktakeItemsRequest.Line l : lines.values()) {
             StocktakeItem i = byProduct.get(l.productId());
             List<String> serials = serialsByProduct.get(l.productId());
+            i.setSystemQty(balances.findByProductIdAndWarehouseId(l.productId(), s.getWarehouseId())
+                    .map(StockBalance::getQtyOnHand).orElse(0));
+            i.setSerialsExpected(i.isHasSerial()
+                    ? items.findSerialsInWarehouse(l.productId(), s.getWarehouseId()) : null);
             i.setActualQty(serials != null ? serials.size() : l.actualQty());
             i.setScannedSerials(serials);
+            i.setCountedAt(now);
             i.setNote(trimToNull(l.note()));
         }
         s.setStatus(Stocktake.Status.COUNTING);
@@ -315,14 +335,14 @@ public class StocktakeService {
         if (!w.active()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " không ở trạng thái hoạt động");
         }
+        Map<Integer, BigDecimal> valueByProduct = new LinkedHashMap<>();
         for (StocktakeItem i : s.getItems()) { // @OrderBy productId – khóa dòng tồn theo productId tăng dần
             balances.insertIfAbsent(i.getProductId(), warehouseId);
             StockBalance b = balances.lock(i.getProductId(), warehouseId).orElseThrow();
-            if (i.isHasSerial()) {
-                adjustSerials(s, i, b);
-            } else {
-                adjustQty(s, i, b);
-            }
+            List<StockMovement> written = i.isHasSerial() ? adjustSerials(s, i, b) : adjustQty(s, i, b);
+            valueByProduct.put(i.getProductId(), written.stream()
+                    .map(m -> m.getUnitCost().multiply(BigDecimal.valueOf(m.getQtyChange())))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add));
         }
         if (s.isLockTransactions()) {
             warehouses.setStocktakeLocked(warehouseId, false);
@@ -330,15 +350,66 @@ public class StocktakeService {
         s.setStatus(Stocktake.Status.COMPLETED);
         s.setApprovedBy(currentUserId());
         s.setCompletedAt(LocalDateTime.now(clock));
+        publishCompleted(s, valueByProduct);
         return view(s);
     }
 
-    /** Hàng không serial: cộng / trừ phần lệch so với số đã chụp. Không được trừ xuống dưới hàng đang giữ + hỏng. */
-    private void adjustQty(Stocktake s, StocktakeItem i, StockBalance b) {
+    /**
+     * Event {@code stocktake.completed} (thông báo cho MANAGER, đối chiếu) và nhật ký thao tác {@code audit.log}
+     * (report-service ghi audit_logs) – ghi outbox cùng transaction với điều chỉnh tồn.
+     */
+    private void publishCompleted(Stocktake s, Map<Integer, BigDecimal> valueByProduct) {
+        List<Map<String, Object>> lines = new ArrayList<>();
+        int diffLines = 0;
+        for (StocktakeItem i : s.getItems()) {
+            if (i.getAdjustedQty() != 0 || i.getSerialsMissing() != null || i.getSerialsFound() != null) {
+                diffLines++;
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("productId", i.getProductId());
+            m.put("systemQty", i.getSystemQty());
+            m.put("actualQty", i.getActualQty());
+            m.put("adjustedQty", i.getAdjustedQty());
+            m.put("diffValue", valueByProduct.get(i.getProductId()));
+            m.put("serialsMissing", i.getSerialsMissing());
+            m.put("serialsFound", i.getSerialsFound());
+            lines.add(m);
+        }
+        BigDecimal totalDiffValue = valueByProduct.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("stocktakeId", s.getId());
+        payload.put("code", s.getCode());
+        payload.put("warehouseId", s.getWarehouseId());
+        payload.put("lockTransactions", s.isLockTransactions());
+        payload.put("createdBy", s.getCreatedBy());
+        payload.put("approvedBy", s.getApprovedBy());
+        payload.put("completedAt", s.getCompletedAt().toString());
+        payload.put("totalLines", s.getItems().size());
+        payload.put("diffLines", diffLines);
+        payload.put("totalDiffValue", totalDiffValue);
+        payload.put("lines", lines);
+        outbox.append(EventTypes.STOCKTAKE_COMPLETED, AGGREGATE, s.getId(), payload);
+
+        UserContext user = UserContextHolder.get();
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("code", s.getCode());
+        after.put("status", s.getStatus().name());
+        after.put("diffLines", diffLines);
+        after.put("totalDiffValue", totalDiffValue);
+        outbox.append(EventTypes.AUDIT_LOG, AGGREGATE, s.getId(), new AuditPayload(user.userId(), user.username(),
+                s.getWarehouseId().longValue(), SERVICE, "APPROVE", AGGREGATE, String.valueOf(s.getId()),
+                Map.of("code", s.getCode(), "status", Stocktake.Status.PENDING_APPROVAL.name()), after, null).toMap());
+    }
+
+    /**
+     * Hàng không serial: cộng / trừ (số đếm − tồn lúc đếm) vào tồn hiện tại. Không được trừ xuống dưới hàng đang giữ +
+     * hỏng. Trả các dòng nhật ký đã ghi.
+     */
+    private List<StockMovement> adjustQty(Stocktake s, StocktakeItem i, StockBalance b) {
         int delta = i.getActualQty() - i.getSystemQty();
         i.setAdjustedQty(delta);
         if (delta == 0) {
-            return;
+            return List.of();
         }
         int before = b.getQtyOnHand();
         int after = before + delta;
@@ -348,23 +419,29 @@ public class StocktakeService {
                     + ") thấp hơn hàng đang giữ + hỏng (" + reserved + "), hãy nhả giữ / xử lý hàng hỏng trước");
         }
         b.setQtyOnHand(after);
-        movements.save(movement(s, i.getProductId(), delta, before, b.getAvgCost(), null));
+        return List.of(movements.save(movement(s, i.getProductId(), delta, before, b.getAvgCost(), null)));
     }
 
     /**
-     * Hàng có serial: so serial quét với serial đang ở kho lúc duyệt. Serial không quét thấy → LOST (trừ tồn, hàng hỏng
-     * thì trừ cả qty_damaged); serial đang giữ cho chứng từ mà không thấy → 409, phải xử lý chứng từ trước. Serial đã
-     * LOST mà quét thấy → về kho, AVAILABLE.
+     * Hàng có serial, so trong các serial ở kho lúc đếm ({@code serialsExpected}):
+     * <ul>
+     * <li>ở kho lúc đếm, không quét thấy, vẫn còn ở kho → LOST (trừ tồn; hàng hỏng trừ cả qty_damaged). Đang giữ cho
+     * chứng từ → 409, phải xử lý chứng từ trước.</li>
+     * <li>quét thấy mà lúc đếm không ở kho (đang LOST) → về kho AVAILABLE; không còn LOST nữa → 409, quét lại.</li>
+     * <li>serial nhập sau lúc đếm, serial đã quét rồi rời kho sau đó: không đụng tới.</li>
+     * </ul>
+     * Ghi 1 dòng nhật ký / serial (có stock_item_id) để tra lịch sử theo serial. Trả các dòng nhật ký đã ghi.
      */
-    private void adjustSerials(Stocktake s, StocktakeItem i, StockBalance b) {
+    private List<StockMovement> adjustSerials(Stocktake s, StocktakeItem i, StockBalance b) {
         Integer warehouseId = s.getWarehouseId();
         Set<String> scanned = i.getScannedSerials() == null ? Set.of() : new HashSet<>(i.getScannedSerials());
+        Set<String> expected = i.getSerialsExpected() == null ? Set.of() : new HashSet<>(i.getSerialsExpected());
         Map<String, StockItem> inWarehouse = new LinkedHashMap<>();
         items.lockInWarehouse(i.getProductId(), warehouseId).forEach(u -> inWarehouse.put(u.getSerial(), u));
-        List<StockItem> missing = inWarehouse.values().stream().filter(u -> !scanned.contains(u.getSerial()))
-                .toList();
-        List<String> foundSerials = scanned.stream().filter(serial -> !inWarehouse.containsKey(serial)).sorted()
-                .toList();
+        List<StockItem> missing = inWarehouse.values().stream()
+                .filter(u -> expected.contains(u.getSerial()) && !scanned.contains(u.getSerial())).toList();
+        List<String> foundSerials = scanned.stream()
+                .filter(serial -> !expected.contains(serial) && !inWarehouse.containsKey(serial)).sorted().toList();
         List<StockItem> found = foundSerials.isEmpty() ? List.of() : items.lockBySerials(foundSerials);
 
         List<String> held = missing.stream().filter(u -> u.getStatus() == StockItem.Status.HOLD)
@@ -382,42 +459,37 @@ public class StocktakeService {
                     + ": serial quét được đã đổi trạng thái sau khi đếm, hãy quét lại", Map.of("serials", changed));
         }
 
-        int before = b.getQtyOnHand();
-        if (!missing.isEmpty()) {
-            BigDecimal cost = averageCost(missing);
-            int damaged = (int) missing.stream().filter(u -> u.getStatus() == StockItem.Status.DAMAGED).count();
-            b.setAvgCost(InternalStockService.weightedAverageAfterRemoval(b.getAvgCost(), before, cost,
-                    missing.size()));
-            b.setQtyOnHand(before - missing.size());
-            b.setQtyDamaged(b.getQtyDamaged() - damaged);
-            for (StockItem u : missing) {
-                u.setStatus(StockItem.Status.LOST);
-                u.setWarehouseId(null);
-                u.setLastWarehouseId(warehouseId);
-                u.setCurrentRefType(null);
-                u.setCurrentRefId(null);
+        int start = b.getQtyOnHand();
+        List<StockMovement> written = new ArrayList<>();
+        for (StockItem u : missing) {
+            int before = b.getQtyOnHand();
+            b.setAvgCost(InternalStockService.weightedAverageAfterRemoval(b.getAvgCost(), before, u.getCostPrice(), 1));
+            b.setQtyOnHand(before - 1);
+            if (u.getStatus() == StockItem.Status.DAMAGED) {
+                b.setQtyDamaged(b.getQtyDamaged() - 1);
             }
-            movements.save(movement(s, i.getProductId(), -missing.size(), before, cost,
-                    missing.size() == 1 ? missing.get(0).getId() : null));
+            u.setStatus(StockItem.Status.LOST);
+            u.setWarehouseId(null);
+            u.setLastWarehouseId(warehouseId);
+            u.setCurrentRefType(null);
+            u.setCurrentRefId(null);
+            written.add(movements.save(movement(s, i.getProductId(), -1, before, u.getCostPrice(), u.getId())));
         }
-        if (!found.isEmpty()) {
-            int mid = b.getQtyOnHand();
-            BigDecimal cost = averageCost(found);
-            b.setAvgCost(InternalStockService.weightedAverage(b.getAvgCost(), mid, cost, found.size()));
-            b.setQtyOnHand(mid + found.size());
-            for (StockItem u : found) {
-                u.setStatus(StockItem.Status.AVAILABLE);
-                u.setWarehouseId(warehouseId);
-                u.setLastWarehouseId(warehouseId);
-                u.setCurrentRefType(null);
-                u.setCurrentRefId(null);
-            }
-            movements.save(movement(s, i.getProductId(), found.size(), mid, cost,
-                    found.size() == 1 ? found.get(0).getId() : null));
+        for (StockItem u : found) {
+            int before = b.getQtyOnHand();
+            b.setAvgCost(InternalStockService.weightedAverage(b.getAvgCost(), before, u.getCostPrice(), 1));
+            b.setQtyOnHand(before + 1);
+            u.setStatus(StockItem.Status.AVAILABLE);
+            u.setWarehouseId(warehouseId);
+            u.setLastWarehouseId(warehouseId);
+            u.setCurrentRefType(null);
+            u.setCurrentRefId(null);
+            written.add(movements.save(movement(s, i.getProductId(), 1, before, u.getCostPrice(), u.getId())));
         }
-        i.setAdjustedQty(b.getQtyOnHand() - before);
+        i.setAdjustedQty(b.getQtyOnHand() - start);
         i.setSerialsMissing(missing.isEmpty() ? null : missing.stream().map(StockItem::getSerial).toList());
         i.setSerialsFound(found.isEmpty() ? null : found.stream().map(StockItem::getSerial).sorted().toList());
+        return written;
     }
 
     /** Hủy khi chưa duyệt; mở khóa kho, không đổi tồn. */
@@ -493,11 +565,6 @@ public class StocktakeService {
         m.setUnitCost(unitCost);
         m.setUserId(currentUserId());
         return m;
-    }
-
-    private static BigDecimal averageCost(List<StockItem> units) {
-        return units.stream().map(StockItem::getCostPrice).reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(BigDecimal.valueOf(units.size()), 2, RoundingMode.HALF_UP);
     }
 
     private String label(StocktakeItem i) {

@@ -9,6 +9,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import lombok.Getter;
@@ -17,8 +18,9 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * Dòng kiểm kê: số tồn hệ thống lúc lập phiếu (tồn thực, gồm hàng giữ / hỏng, không gồm hàng đang chuyển đến), số đếm
- * thực tế, serial quét được. Cột diff_qty do MySQL tự tính (actual − system) nên không map.
+ * Dòng kiểm kê: số tồn hệ thống (tồn thực, gồm hàng giữ / hỏng, không gồm hàng đang chuyển đến), số đếm thực tế, serial
+ * quét được. Số hệ thống chụp lúc lập phiếu, rồi ghi lại theo tồn lúc nhập số đếm của dòng – để phần lệch không tính lại
+ * các giao dịch xảy ra giữa 2 thời điểm khi phiếu không khóa kho. Cột diff_qty do MySQL tự tính nên không map.
  */
 @Entity
 @Table(name = "stocktake_items")
@@ -51,6 +53,10 @@ public class StocktakeItem {
     @Column(name = "actual_qty")
     private Integer actualQty;
 
+    /** Lúc nhập số đếm; null khi chưa đếm. */
+    @Column(name = "counted_at")
+    private LocalDateTime countedAt;
+
     /** Số tồn thực đã cộng / trừ lúc duyệt; null khi chưa duyệt. */
     @Column(name = "adjusted_qty")
     private Integer adjustedQty;
@@ -58,6 +64,11 @@ public class StocktakeItem {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "scanned_serials")
     private List<String> scannedSerials;
+
+    /** Serial đang ở kho lúc nhập số đếm – lúc duyệt chỉ ghi nhận mất trong tập này (serial nhập sau không bị tính). */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "serials_expected")
+    private List<String> serialsExpected;
 
     /** Lúc duyệt: serial đang ở kho mà không quét được → ghi nhận mất. */
     @JdbcTypeCode(SqlTypes.JSON)

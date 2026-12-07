@@ -122,6 +122,19 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, Integer> {
             """, nativeQuery = true)
     long countOpenDocuments(Integer id);
 
+    /** Phiếu kiểm kê đang mở của các kho (mỗi kho tối đa 1) – hiện trên màn kho để biết kho đang khóa vì phiếu nào. */
+    @Query(value = """
+            SELECT warehouse_id AS warehouseId, code FROM stocktakes
+            WHERE warehouse_id IN (:ids) AND status IN ('DRAFT', 'COUNTING', 'PENDING_APPROVAL')
+            """, nativeQuery = true)
+    List<OpenStocktakeView> findOpenStocktakes(Collection<Integer> ids);
+
+    interface OpenStocktakeView {
+        Integer getWarehouseId();
+
+        String getCode();
+    }
+
     interface StockTotalView {
         Integer getWarehouseId();
 

@@ -54,9 +54,13 @@ Thêm: `Srs85…stocktakeLockBlocksTransactionsUntilApproved` – kho đang ki�
   - Nhật ký `ADJUST` / `STOCKTAKE` đúng `qty_before` / `qty_after` / giá vốn.
   - Mở khóa kho. Duyệt / hủy lại → 409.
 - **Tìm lại serial `LOST`:** quét thấy ở lần kiểm sau → về kho `AVAILABLE`, cộng tồn, giá vốn giữ đúng.
-- **Không khóa:** nhập thêm trong lúc kiểm vẫn được; duyệt cộng / trừ phần lệch vào tồn hiện tại.
+- **Không khóa** (sửa theo review #26 🟠1). Quy tắc: lúc nhập số đếm, mỗi dòng ghi lại `systemQty` = tồn thực lúc đó, hàng serial ghi thêm các serial đang ở kho lúc đó. Lúc duyệt cộng / trừ `actualQty − systemQty` vào tồn hiện tại, nên giao dịch trước lúc đếm đã nằm trong số đếm và giao dịch sau lúc đếm đã nằm trong tồn hiện tại, không bị tính 2 lần.
+  - Tồn 10, lập phiếu, nhập 5, đếm 14 → thiếu 1; nhập thêm 2 trước khi duyệt → tồn sau duyệt 16.
+  - Tồn 10, lập phiếu, xuất bán 3, đếm kệ 7 → không điều chỉnh, tồn 7 (ví dụ trong review).
+  - Hàng serial: quét 1, 2 (thiếu 3); sau lúc quét nhập số 4 và bán số 1 → chỉ số 3 bị LOST, số 4 vẫn ở kho, số 1 vẫn SOLD.
 - **Sản phẩm chưa có tồn** (chỉ định trong phiếu) đếm ra hàng → cộng tồn.
 - **Hủy:** mở khóa, không đổi tồn, lập được phiếu mới.
+- **Nhật ký, event, màn kho** (review #26 🟢): mỗi serial mất / tìm lại ghi 1 dòng `ADJUST` có `stock_item_id`. Duyệt ghi outbox `stocktake.completed` (số dòng lệch, tổng giá trị lệch) và `audit.log` (APPROVE / STOCKTAKE). `GET /warehouses/{id}` có `openStocktakeCode` khi kho có phiếu đang mở.
 - **Lưu entity kho trong lúc khóa** (đổi tên / trạng thái) không xóa cờ khóa. Cột `is_stocktake_locked` để `updatable = false`.
 - **Lỗi client:**
   - 400: sản phẩm không tồn tại, dòng không thuộc phiếu, thiếu số đếm, serial cho hàng không serial, số đếm ≠ số serial, serial lạ / lặp / ở kho khác, gửi duyệt khi chưa đếm hết.
@@ -70,7 +74,7 @@ Thêm: `Srs85…stocktakeLockBlocksTransactionsUntilApproved` – kho đang ki�
 
 Profile `dev`, MySQL / Redis / RabbitMQ bằng docker compose, catalog + inventory jar. Gọi thẳng :8083 với header như gateway.
 
-- Flyway lên V6 trên `inventory_tigernet`.
+- Flyway lên V6 trên `inventory_tigernet` (sau review thêm V6_1).
 - **Lỗi trả đúng mã:**
   - 403: thủ kho kho khác; MANAGER nhập số đếm; thủ kho duyệt.
   - 401: không header.
@@ -93,6 +97,8 @@ Mọi thao tác đổi tồn thực (`InternalStockService`, `HoldService`, `Tra
 `commit` đổi thứ tự: kiểm kho trước rồi mới khóa dòng tồn. Mọi luồng cùng thứ tự kho → dòng tồn → serial, tránh deadlock với phiếu kiểm kê.
 
 ## 6. Chưa làm / cần nhóm chốt
+
+- **Phiếu khóa kho bị bỏ quên:** mới hiện mã phiếu trên màn kho (`openStocktakeCode`), chưa có cảnh báo định kỳ. Thêm loại cảnh báo mới cần sửa ENUM `notifications.type` của notification-service (Nhật).
 
 - **Kịch bản 8.5#6:** chưa biết nội dung, cần SRS gốc.
 - **Kịch bản 8.5#10:** thuộc report-service (Nhật).
