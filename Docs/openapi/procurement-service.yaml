@@ -1,0 +1,633 @@
+# procurement-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 07/12/2026.
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
+# Hiện có: phiếu nhập /api/v1/receipts (T22 – Quân): lập nháp, sửa, xác nhận (cộng tồn qua inventory), hủy
+# (đảo tồn); API nội bộ cho thanh toán / công nợ phải trả (sales-service) và cảnh báo (notification-service).
+# Chưa có: in PDF phiếu nhập.
+openapi: 3.1.0
+info:
+  title: MicroInvent – procurement-service
+  version: v1
+servers:
+- url: http://localhost:8080
+  description: api-gateway
+security:
+- bearerAuth: []
+paths:
+  /internal/receipts/{id}/payment-summary:
+    put:
+      tags:
+      - Nội bộ – phiếu nhập
+      summary: "Đồng bộ tổng tiền đã trả NCC (giá trị tuyệt đối + version) → paid_amount,\
+        \ payment_status"
+      operationId: updatePaid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentSummaryRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptPaymentInfo"
+  /api/v1/receipts/{id}:
+    get:
+      tags:
+      - Phiếu nhập
+      summary: Chi tiết phiếu nhập
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+    put:
+      tags:
+      - Phiếu nhập
+      summary: "Sửa phiếu (đã xác nhận thì đảo tồn theo dòng cũ, cộng theo dòng mớ\
+        i)"
+      operationId: update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReceiptRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+  /api/v1/receipts:
+    get:
+      tags:
+      - Phiếu nhập
+      summary: "Danh sách phiếu nhập (lọc kho, NCC, trạng thái, khoảng ngày, mã /\
+        \ số HĐ)"
+      operationId: list
+      parameters:
+      - name: warehouseId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: supplierId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - DRAFT
+          - CONFIRMED
+          - CANCELLED
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: pageable
+        in: query
+        required: true
+        schema:
+          $ref: "#/components/schemas/Pageable"
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponsePageResponseReceiptResponse"
+    post:
+      tags:
+      - Phiếu nhập
+      summary: Tạo phiếu nhập nháp (kho nhận bắt buộc)
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReceiptRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+  /api/v1/receipts/{id}/confirm:
+    post:
+      tags:
+      - Phiếu nhập
+      summary: "Xác nhận → cộng tồn kho nhận, phát receipt.confirmed"
+      operationId: confirm
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+  /api/v1/receipts/{id}/cancel:
+    post:
+      tags:
+      - Phiếu nhập
+      summary: Hủy phiếu (đã xác nhận thì đảo tồn)
+      operationId: cancel
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+  /internal/receipts/{id}/payment-info:
+    get:
+      tags:
+      - Nội bộ – phiếu nhập
+      summary: "Thông tin phiếu nhập cho thanh toán (kho, NCC, trạng thái, tổng tiề\
+        n)"
+      operationId: info
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseReceiptPaymentInfo"
+  /internal/receipts/payables:
+    get:
+      tags:
+      - Nội bộ – phiếu nhập
+      summary: "Phiếu nhập NCC đã xác nhận (nguồn công nợ phải trả), lọc NCC / kho"
+      operationId: payables
+      parameters:
+      - name: supplierId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - name: warehouseId
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListReceiptPaymentInfo"
+  /internal/alerts:
+    get:
+      tags:
+      - Internal – cảnh báo
+      summary: Phiếu nhập DRAFT chưa xác nhận quá pendingHours giờ (tính từ lần sửa
+        cuối)
+      operationId: alerts
+      parameters:
+      - name: pendingHours
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 24
+          maximum: 720
+          minimum: 1
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListAlertCandidate"
+  /health:
+    get:
+      tags:
+      - health-controller
+      operationId: health
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMapStringObject"
+components:
+  schemas:
+    PaymentSummaryRequest:
+      type: object
+      properties:
+        paidAmount:
+          type: number
+          minimum: 0
+        version:
+          type: integer
+          format: int64
+      required:
+      - paidAmount
+      - version
+    ApiError:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details: {}
+    ApiResponseReceiptPaymentInfo:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/ReceiptPaymentInfo"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    ReceiptPaymentInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        sourceType:
+          type: string
+        supplierId:
+          type: integer
+          format: int32
+        supplierCode:
+          type: string
+        supplierName:
+          type: string
+        status:
+          type: string
+        receiptDate:
+          type: string
+          format: date-time
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        paymentStatus:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    Line:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int32
+        qty:
+          type: integer
+          format: int32
+          minimum: 1
+        unitPrice:
+          type: number
+          minimum: 0
+        serials:
+          type: array
+          items:
+            type: string
+            maxLength: 255
+            minLength: 0
+        conditionNote:
+          type: string
+          maxLength: 255
+          minLength: 0
+      required:
+      - productId
+      - qty
+      - unitPrice
+    ReceiptRequest:
+      type: object
+      properties:
+        warehouseId:
+          type: integer
+          format: int32
+        sourceType:
+          type: string
+          enum:
+          - SUPPLIER
+          - RETAIL_CUSTOMER
+          - OTHER
+        supplierId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        receiptDate:
+          type: string
+          format: date-time
+        contractNo:
+          type: string
+          maxLength: 100
+          minLength: 0
+        trackingNo:
+          type: string
+          maxLength: 100
+          minLength: 0
+        bankPaymentRef:
+          type: string
+          maxLength: 100
+          minLength: 0
+        vatRate:
+          type: string
+          enum:
+          - NONE
+          - "0"
+          - "5"
+          - "8"
+          - "10"
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Line"
+          maxItems: 200
+          minItems: 0
+      required:
+      - lines
+      - warehouseId
+    ApiResponseReceiptResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/ReceiptResponse"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    ReceiptResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        sourceType:
+          type: string
+          enum:
+          - SUPPLIER
+          - RETAIL_CUSTOMER
+          - OTHER
+        supplierId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        receiptDate:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - CONFIRMED
+          - CANCELLED
+        contractNo:
+          type: string
+        trackingNo:
+          type: string
+        bankPaymentRef:
+          type: string
+        vatRate:
+          type: string
+          enum:
+          - NONE
+          - "0"
+          - "5"
+          - "8"
+          - "10"
+        subtotal:
+          type: number
+        vatAmount:
+          type: number
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        paymentStatus:
+          type: string
+          enum:
+          - UNPAID
+          - PARTIAL
+          - PAID
+        note:
+          type: string
+        createdBy:
+          type: integer
+          format: int32
+        confirmedBy:
+          type: integer
+          format: int32
+        confirmedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Line"
+    ApiResponseListReceiptPaymentInfo:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReceiptPaymentInfo"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    AlertCandidate:
+      type: object
+      properties:
+        type:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        refType:
+          type: string
+        refId:
+          type: integer
+          format: int32
+        productId:
+          type: integer
+          format: int32
+        title:
+          type: string
+        message:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+    ApiResponseListAlertCandidate:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertCandidate"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    ApiResponseMapStringObject:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          additionalProperties: {}
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    Pageable:
+      type: object
+      properties:
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+        sort:
+          type: array
+          items:
+            type: string
+    ApiResponsePageResponseReceiptResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/PageResponseReceiptResponse"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
+    PageResponseReceiptResponse:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReceiptResponse"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

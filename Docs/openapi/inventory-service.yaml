@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: MicroInvent – inventory-service
-  version: 0.1.0-draft
+  version: 1.0.0
   description: |
     Kho, tồn kho, serial, giữ hàng, chuyển kho, nhật ký biến động, kiểm kê. **Nguồn sự thật duy nhất về tồn.**
 
-    Bản nháp (Quân) – theo cấu trúc Backend của Nhật (commit `0f039f2`); chốt ở W2, sau đó
-    mọi thay đổi contract cần Nghĩa approve PR.
+    Quân – chốt ở W2, cập nhật theo code tới W9 (07/12/2026, nhánh `quan/w9`): đã đối chiếu từng đường dẫn với
+    springdoc của service đang chạy (`GET /v3/api-docs`). Vị trí Khu-Kệ-Ô (tag Locations) là stretch, **chưa làm**.
 
     * Gọi qua gateway `http://localhost:8080` (route `/api/v1/warehouses|stocks|holds|transfers|stocktakes/**`);
       gateway xác thực JWT và chuyển xuống header `X-User-Id`, `X-User-Name`, `X-User-Roles`,
@@ -231,12 +231,12 @@ paths:
     parameters: [{ $ref: '#/components/parameters/Id' }]
     get:
       tags: [Locations]
-      summary: Danh sách vị trí Khu-Kệ-Ô (stretch)
+      summary: Danh sách vị trí Khu-Kệ-Ô (stretch – chưa làm)
       responses:
         '200': { $ref: '#/components/responses/Ok' }
     post:
       tags: [Locations]
-      summary: Tạo vị trí (stretch)
+      summary: Tạo vị trí (stretch – chưa làm)
       requestBody:
         required: true
         content:
@@ -353,7 +353,7 @@ paths:
   /api/v1/stocks/items/{id}/location:
     patch:
       tags: [Locations]
-      summary: Chuyển vị trí trong cùng kho (stretch)
+      summary: Chuyển vị trí trong cùng kho (stretch – chưa làm)
       parameters: [{ $ref: '#/components/parameters/Id' }]
       requestBody:
         required: true
@@ -1154,6 +1154,117 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/InternalResult' }
         '409': { $ref: '#/components/responses/Conflict' }
+
+  /internal/alerts:
+    get:
+      tags: [Internal]
+      summary: Cảnh báo hiện có (notification-service gọi định kỳ)
+      description: |
+        Tồn dưới ngưỡng, giữ hàng sắp hết hạn, chuyển kho quá hạn / sai lệch, phiếu chuyển / kiểm kê chờ duyệt lâu.
+        Chỉ đọc. Mỗi phần tử: `type`, `warehouseId`, `refType`, `refId`, `productId`, `title`, `message`, `roles`
+        (vai trò nhận cảnh báo).
+      security: [{ internalKey: [] }]
+      parameters:
+        - { name: holdWithinHours, in: query, schema: { type: integer, minimum: 1, maximum: 720, default: 24 } }
+        - { name: transferOverdueDays, in: query, schema: { type: integer, minimum: 1, maximum: 365, default: 3 } }
+        - { name: pendingHours, in: query, schema: { type: integer, minimum: 1, maximum: 720, default: 24 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type: { type: string, example: STOCK_LOW }
+                        warehouseId: { type: integer }
+                        refType: { type: string, nullable: true }
+                        refId: { type: integer, nullable: true }
+                        productId: { type: integer, nullable: true }
+                        title: { type: string }
+                        message: { type: string }
+                        roles: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /internal/stock-balances/snapshot:
+    get:
+      tags: [Internal]
+      summary: Tồn hiện tại theo trang id – report-service chụp tồn cuối ngày (stock_snapshots)
+      description: Phân trang theo khóa (`id > afterId`, tăng dần), không dùng offset. Chỉ đọc.
+      security: [{ internalKey: [] }]
+      parameters:
+        - { name: afterId, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, format: int64 }
+                        productId: { type: integer }
+                        warehouseId: { type: integer }
+                        qtyOnHand: { type: integer }
+                        qtyHold: { type: integer }
+                        qtyDamaged: { type: integer }
+                        qtyInTransitIn: { type: integer }
+                        qtyRentedLoaned: { type: integer }
+                        avgCost: { type: number }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /internal/stock-movements/feed:
+    get:
+      tags: [Internal]
+      summary: Biến động tồn sau mốc (createdAt, id), tăng dần – report-service nạp fact_stock_movements
+      description: |
+        Trả các dòng có `(createdAt, id) > (since, afterId)`, tối đa `limit`; lần sau truyền mốc của dòng cuối.
+        Dùng index `(created_at, id)` (V5). Chỉ đọc.
+      security: [{ internalKey: [] }]
+      parameters:
+        - { name: since, in: query, required: true, schema: { type: string, format: date-time, example: '2026-12-01T00:00:00' } }
+        - { name: afterId, in: query, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, format: int64 }
+                        productId: { type: integer }
+                        warehouseId: { type: integer }
+                        stockItemId: { type: integer, format: int64, nullable: true }
+                        movementType: { type: string, example: IMPORT }
+                        refType: { type: string, example: RECEIPT }
+                        refId: { type: integer }
+                        qtyChange: { type: integer }
+                        unitCost: { type: number, nullable: true }
+                        supplierId: { type: integer, nullable: true }
+                        userId: { type: integer }
+                        createdAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/ValidationError' }
 
   /internal/warehouses/exists:
     post:

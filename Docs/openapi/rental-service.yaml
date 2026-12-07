@@ -1,4 +1,4 @@
-# rental-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 26/11/2026.
+# rental-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), sinh lại 07/12/2026.
 # Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
 # Hiện có: cho thuê / cho mượn /api/v1/rentals (T41 – Quân). Lập phiếu = xuất hàng ngay; trả hàng một phần,
 # tại kho bất kỳ; phạt khi quá hạn ≥ 10 ngày (RENT_PENALTY_GRACE_DAYS), trừ vào cọc còn lại.
@@ -205,6 +205,29 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ApiResponseRentalResponse"
+  /internal/alerts:
+    get:
+      tags:
+      - Internal – cảnh báo
+      summary: Hợp đồng thuê / mượn sắp hết hạn hoặc quá hạn chưa trả
+      operationId: alerts
+      parameters:
+      - name: dueWarningDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 7
+          maximum: 365
+          minimum: 0
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListAlertCandidate"
   /health:
     get:
       tags:
@@ -563,6 +586,42 @@ components:
       required:
       - qty
       - rentalItemId
+    AlertCandidate:
+      type: object
+      properties:
+        type:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        refType:
+          type: string
+        refId:
+          type: integer
+          format: int32
+        productId:
+          type: integer
+          format: int32
+        title:
+          type: string
+        message:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+    ApiResponseListAlertCandidate:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertCandidate"
+        meta: {}
+        error:
+          $ref: "#/components/schemas/ApiError"
     ApiResponseMapStringObject:
       type: object
       properties:
