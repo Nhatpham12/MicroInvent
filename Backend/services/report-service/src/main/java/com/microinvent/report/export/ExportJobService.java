@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -96,6 +97,7 @@ public class ExportJobService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Không có quyền xuất " + type.title().toLowerCase());
         }
         ExportParams params = parseParams(req.params());
+        ReportDocumentBuilder.validate(type, params, LocalDate.now(clock));
         ReportScope.of(params.warehouseIds()); // kho không có quyền → 403 ngay, không tạo job
         int userId = userId(user);
         String tenant = TenantContext.get();

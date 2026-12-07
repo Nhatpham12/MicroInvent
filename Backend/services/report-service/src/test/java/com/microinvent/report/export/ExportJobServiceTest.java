@@ -149,6 +149,30 @@ class ExportJobServiceTest {
     }
 
     @Test
+    void invalidParamValuesAre400BeforeJobIsCreated() {
+        UserContextHolder.set(new UserContext(1L, "admin", Set.of("ADMIN"), Set.of(), true, null));
+        List<ExportJobService.CreateRequest> bad = List.of(
+                new ExportJobService.CreateRequest("transfers", "xlsx", Map.of("statuses", List.of("FOO"))),
+                new ExportJobService.CreateRequest("transfers", "xlsx", Map.of("overdueDays", 0)),
+                new ExportJobService.CreateRequest("inventory", "xlsx", Map.of("groupBy", "foo")),
+                new ExportJobService.CreateRequest("revenue", "xlsx", Map.of("from", "2026-12-01", "to",
+                        "2026-11-01")),
+                new ExportJobService.CreateRequest("revenue", "xlsx", Map.of("from", "2026-12-31")),
+                new ExportJobService.CreateRequest("profit", "xlsx", Map.of("period", "xx")),
+                new ExportJobService.CreateRequest("import-export", "xlsx", Map.of("exportBy", "foo")),
+                new ExportJobService.CreateRequest("rentals", "pdf", Map.of("state", "foo")),
+                new ExportJobService.CreateRequest("rentals", "pdf", Map.of("rentalType", "foo")),
+                new ExportJobService.CreateRequest("debts", "pdf", Map.of("overdueDays", -5)),
+                new ExportJobService.CreateRequest("debts", "pdf", Map.of("limit", 501)),
+                new ExportJobService.CreateRequest("revenue", "pdf", Map.of("limit", 0)));
+        for (ExportJobService.CreateRequest r : bad) {
+            assertThatThrownBy(() -> service.create(r)).as(r.toString()).extracting("code")
+                    .isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+        verify(dao, never()).insertIfBelowLimit(anyInt(), anyString(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
     void fullExecutorMarksJobFailed() {
         ExportJobService busy = service(r -> {
             throw new TaskRejectedException("full");

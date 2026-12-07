@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 public class OperationsReportService {
 
     private static final Logger log = LoggerFactory.getLogger(OperationsReportService.class);
-    static final int SOURCE_LIMIT = 2000;
+    public static final int SOURCE_LIMIT = 2000;
 
     private final ReportSourceClients.Rental rental;
     private final ReportSourceClients.Sales sales;
