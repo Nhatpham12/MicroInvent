@@ -60,6 +60,13 @@ public interface ExportSlipRepository extends JpaRepository<ExportSlip, Integer>
             """, nativeQuery = true)
     int nextSequence(String prefix, int year);
 
+    /** Phiếu là hàng đổi của một phiếu đổi / trả còn mở (DRAFT / COMPLETING). */
+    @Query(value = """
+            SELECT COUNT(*) FROM sales_returns
+             WHERE new_export_slip_id = :id AND status IN ('DRAFT', 'COMPLETING')
+            """, nativeQuery = true)
+    long countOpenExchange(Integer id);
+
     @Query(value = "SELECT last_no FROM doc_sequences WHERE prefix = :prefix AND year = :year", nativeQuery = true)
     int currentSequence(String prefix, int year);
 }
