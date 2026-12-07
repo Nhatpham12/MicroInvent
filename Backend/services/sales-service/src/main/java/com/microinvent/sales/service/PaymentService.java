@@ -8,9 +8,11 @@ import com.microinvent.common.web.PageResponse;
 import com.microinvent.sales.client.ProcurementClient;
 import com.microinvent.sales.config.SalesTime;
 import com.microinvent.sales.domain.Payment;
+import com.microinvent.sales.domain.SalesReturn;
 import com.microinvent.sales.repository.PaymentRepository;
 import com.microinvent.sales.repository.ReceiptPaymentSyncDao;
 import com.microinvent.sales.repository.SalesDocumentDao;
+import com.microinvent.sales.repository.SalesReturnRepository;
 import com.microinvent.sales.web.dto.PaymentRequest;
 import com.microinvent.sales.web.dto.PaymentResponse;
 import com.microinvent.sales.web.dto.PaymentResult;
@@ -42,8 +44,10 @@ import org.springframework.util.StringUtils;
  * job gửi lại.</li>
  * <li>Header Idempotency-Key: gửi lại cùng key trả lại thanh toán đã ghi; cùng mã giao dịch ngân hàng (bankRef)
  * không ghi 2 lần cho một chứng từ.</li>
+ * <li>Phiếu đổi trả (SALES_RETURN): chỉ OUT = hoàn tiền thật cho khách (refundAmount, phần khách được mà không bù
+ * vào nợ phiếu gốc / phiếu hàng đổi), tổng đã hoàn ≤ refundAmount; không đụng paid_amount của phiếu bán gốc.</li>
  * </ul>
- * Thuê/mượn và đổi trả nối vào đây khi có phần đó (W7).
+ * Thuê/mượn nối vào đây khi có phần đó.
  */
 @Service
 public class PaymentService {
@@ -56,6 +60,7 @@ public class PaymentService {
 
     private final PaymentRepository payments;
     private final SalesDocumentDao documents;
+    private final SalesReturnRepository salesReturns;
     private final ProcurementClient procurement;
     private final ReceiptPaymentSyncDao receiptLocks;
     private final ReceiptPaymentSync receiptSync;
@@ -63,17 +68,19 @@ public class PaymentService {
     private final Clock clock;
 
     @Autowired
-    public PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement,
-            ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, PlatformTransactionManager txManager) {
-        this(payments, documents, procurement, receiptLocks, receiptSync, new TransactionTemplate(txManager),
-                Clock.system(SalesTime.ZONE));
+    public PaymentService(PaymentRepository payments, SalesDocumentDao documents, SalesReturnRepository salesReturns,
+            ProcurementClient procurement, ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync,
+            PlatformTransactionManager txManager) {
+        this(payments, documents, salesReturns, procurement, receiptLocks, receiptSync,
+                new TransactionTemplate(txManager), Clock.system(SalesTime.ZONE));
     }
 
-    PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement,
-            ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, TransactionOperations tx,
-            Clock clock) {
+    PaymentService(PaymentRepository payments, SalesDocumentDao documents, SalesReturnRepository salesReturns,
+            ProcurementClient procurement, ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync,
+            TransactionOperations tx, Clock clock) {
         this.payments = payments;
         this.documents = documents;
+        this.salesReturns = salesReturns;
         this.procurement = procurement;
         this.receiptLocks = receiptLocks;
         this.receiptSync = receiptSync;
@@ -114,8 +121,9 @@ public class PaymentService {
             return switch (req.refType()) {
                 case EXPORT_SLIP -> tx.execute(st -> payExportSlip(req, paidAt, key));
                 case RECEIPT -> payReceipt(req, paidAt, key);
-                case RENTAL, SALES_RETURN -> throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "Chưa hỗ trợ thanh toán cho " + req.refType() + " (làm cùng phần thuê/mượn, đổi trả)");
+                case SALES_RETURN -> tx.execute(st -> refundSalesReturn(req, paidAt, key));
+                case RENTAL -> throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "Chưa hỗ trợ thanh toán cho " + req.refType() + " (làm cùng phần thuê/mượn)");
             };
         } catch (DataIntegrityViolationException ex) {
             // Cùng key gửi song song: request kia đã ghi xong (InnoDB chờ nó commit rồi mới báo trùng) → trả kết quả cũ
@@ -191,6 +199,54 @@ public class PaymentService {
                 slip.totalAmount(), paid, slip.totalAmount().subtract(paid).subtract(slip.returnedCredit())
                         .max(BigDecimal.ZERO), status,
                 depositRemaining);
+    }
+
+    // ------------------------------------------------------------------ phiếu đổi trả (hoàn tiền khách)
+
+    /**
+     * Chi hoàn tiền cho khách theo phiếu đổi trả đã hoàn tất. Khóa dòng phiếu đổi trả: 2 lần hoàn song song không
+     * vượt refundAmount. Ghi sổ theo phiếu đổi trả, phiếu bán gốc giữ nguyên paid_amount (phần khách được đã trừ nợ
+     * qua returned_credit) → công nợ không "hiện lại".
+     */
+    private PaymentResult refundSalesReturn(PaymentRequest req, LocalDateTime paidAt, String key) {
+        if (req.direction() != Payment.Direction.OUT) {
+            throw invalid("direction", "Phiếu đổi trả chỉ ghi hoàn tiền cho khách (OUT); khách trả thêm thì thu ở"
+                    + " phiếu hàng đổi");
+        }
+        if (req.method() == Payment.Method.DEPOSIT_DEDUCT) {
+            throw invalid("method", "Phiếu đổi trả không có tiền cọc");
+        }
+        SalesReturn r = salesReturns.lock(req.refId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu đổi trả"));
+        checkAccess(r.getReturnWarehouseId());
+        if (r.getStatus() != SalesReturn.Status.COMPLETED) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Chỉ hoàn tiền cho phiếu đổi trả đã hoàn tất");
+        }
+        if (r.getCompletedAt() != null && paidAt.toLocalDate().isBefore(r.getCompletedAt().toLocalDate())) {
+            throw invalid("paidAt", "Ngày hoàn tiền không được trước ngày hoàn tất phiếu đổi trả ("
+                    + r.getCompletedAt().toLocalDate() + ")");
+        }
+        BigDecimal refunded = refundedFor(r.getId());
+        BigDecimal left = r.getRefundAmount().subtract(refunded).max(BigDecimal.ZERO);
+        if (req.amount().compareTo(left) > 0) {
+            throw invalid("amount", "Số tiền vượt số còn phải hoàn cho khách (" + left.toPlainString() + ")");
+        }
+        checkBankRef(req);
+        Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
+        return new PaymentResult(PaymentResponse.of(p), returnDocument(r, refunded.add(p.getAmount())));
+    }
+
+    /** Đã hoàn cho khách theo phiếu đổi trả (OUT; IN không ghi được nên chỉ cộng OUT). */
+    private BigDecimal refundedFor(Integer salesReturnId) {
+        return payments.findByRefTypeAndRefIdOrderByPaidAtAscIdAsc(Payment.RefType.SALES_RETURN, salesReturnId)
+                .stream().map(x -> x.signedFor(Payment.Direction.OUT)).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static PaymentResult.Document returnDocument(SalesReturn r, BigDecimal refunded) {
+        return new PaymentResult.Document(Payment.RefType.SALES_RETURN, r.getId(), r.getCode(),
+                r.getReturnWarehouseId(), r.getRefundAmount(), refunded,
+                r.getRefundAmount().subtract(refunded).max(BigDecimal.ZERO),
+                paymentStatus(r.getRefundAmount(), refunded), BigDecimal.ZERO);
     }
 
     // ------------------------------------------------------------------ phiếu nhập (trả NCC)
@@ -274,6 +330,12 @@ public class PaymentService {
             return new PaymentResult(PaymentResponse.of(p), slipDocument(slip, slip.paidAmount(),
                     paymentStatus(slip.totalAmount(), slip.paidAmount(), slip.returnedCredit()),
                     slip.depositRemaining()));
+        }
+        if (p.getRefType() == Payment.RefType.SALES_RETURN) {
+            SalesReturn r = salesReturns.findById(p.getRefId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu đổi trả"));
+            checkAccess(r.getReturnWarehouseId());
+            return new PaymentResult(PaymentResponse.of(p), returnDocument(r, refundedFor(r.getId())));
         }
         ProcurementClient.ReceiptInfo receipt = downstream(() -> procurement.info(p.getRefId())).data();
         checkAccess(receipt.warehouseId());

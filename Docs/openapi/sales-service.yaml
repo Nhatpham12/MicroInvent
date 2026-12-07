@@ -298,7 +298,8 @@ paths:
       tags:
       - Thanh toán
       summary: "Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho\
-        \ phiếu nhập. Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lạ\
+        \ phiếu nhập; hoàn tiền khách theo phiếu đổi trả (SALES_RETURN, chỉ OUT,\
+        \ tổng ≤ refundAmount). Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lạ\
         i thanh toán đã ghi, không ghi lần 2"
       operationId: create_1
       parameters:
