@@ -6,9 +6,11 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Bảng export_jobs (DB report của tenant hiện tại). Thời gian ghi bằng Clock của app (giờ VN), không dùng NOW(). */
 @Repository
@@ -53,6 +55,27 @@ public class ExportJobDao {
                 ExportJobDao::map, userId, limit);
     }
 
+    /**
+     * Thêm job nếu người dùng đang có ít hơn {@code maxActive} job QUEUED / RUNNING. Đếm và thêm trong cùng
+     * transaction, giữ khóa dòng export_user_locks của người đó → 2 request cùng lúc không cùng vượt giới hạn.
+     *
+     * @return id job mới, rỗng nếu đã đủ giới hạn
+     */
+    @Transactional
+    public OptionalLong insertIfBelowLimit(int maxActive, String reportType, String paramsJson, String format,
+            int requestedBy, LocalDateTime now) {
+        jdbc.queryForList("SELECT user_id FROM export_user_locks WHERE user_id = ? FOR UPDATE", requestedBy);
+        if (countActive(requestedBy) >= maxActive) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(insert(reportType, paramsJson, format, requestedBy, now));
+    }
+
+    /** Tạo sẵn dòng khóa của người dùng (autocommit, ngoài transaction đếm để không tranh khóa khi INSERT). */
+    public void ensureUserLockRow(int userId) {
+        jdbc.update("INSERT IGNORE INTO export_user_locks (user_id) VALUES (?)", userId);
+    }
+
     public int countActive(int userId) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM export_jobs WHERE requested_by = ? "
                 + "AND status IN ('QUEUED','RUNNING')", Integer.class, userId);
@@ -78,11 +101,13 @@ public class ExportJobDao {
     }
 
     /** Job treo (instance chết / restart giữa chừng) → FAILED. */
-    public int failStale(LocalDateTime createdBefore, LocalDateTime now) {
+    public int failStale(LocalDateTime before, LocalDateTime now) {
+        // QUEUED tính từ lúc tạo, RUNNING tính từ lúc bắt đầu chạy (job chờ lâu trong hàng đợi không bị đánh lỗi
+        // khi đang chạy)
+        Timestamp t = Timestamp.valueOf(before);
         return jdbc.update("UPDATE export_jobs SET status = 'FAILED', error = ?, finished_at = ? "
-                + "WHERE status IN ('QUEUED','RUNNING') AND created_at < ?",
-                "Job bị gián đoạn (service khởi động lại), vui lòng xuất lại", Timestamp.valueOf(now),
-                Timestamp.valueOf(createdBefore));
+                + "WHERE (status = 'QUEUED' AND created_at < ?) OR (status = 'RUNNING' AND started_at < ?)",
+                "Job bị gián đoạn (service khởi động lại), vui lòng xuất lại", Timestamp.valueOf(now), t, t);
     }
 
     public List<Job> expired(LocalDateTime now, int limit) {

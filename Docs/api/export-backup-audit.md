@@ -27,7 +27,7 @@ POST /api/v1/reports/exports
 - `params` có trường lạ (gõ sai tên) → 400; kho không có quyền → 403 ngay khi tạo job.
 - Quyền: `inventory` mọi người đã đăng nhập; các loại còn lại ADMIN, MANAGER, ACCOUNTANT (giống API xem).
   Số liệu trong file đúng phạm vi kho của người tạo job.
-- Mỗi người tối đa 3 job đang chờ / chạy (vượt → 429). Job và file chỉ người tạo (hoặc ADMIN) xem / tải được.
+- Mỗi người tối đa 3 job đang chờ / chạy, kể cả khi gửi nhiều request cùng lúc (vượt → 429). Job và file chỉ người tạo (hoặc ADMIN) xem / tải được.
 - File giữ 24 giờ, sau đó job thành `EXPIRED` (tải → 404 "hết hạn"). `GET /api/v1/reports/exports` = 20 job gần nhất
   của tôi.
 - Excel: sheet "Thông tin" (bộ lọc, người xuất, thời điểm) + mỗi bảng một sheet (số / tiền / ngày đúng kiểu, cố định
@@ -48,8 +48,10 @@ thành `FAILED`.
   procurement, sales, rental, report, notification, file), nén `.sql.gz`. Giữ 14 ngày (`BACKUP_RETENTION_DAYS`).
 - Docker: image report-service cài sẵn `mysql-client`; file nằm ở `Backend/backups/<tenant>/` trên máy chạy compose.
 - Khôi phục: `gunzip -c backup_tigernet_....sql.gz | mysql -uroot -p` (file có sẵn `CREATE DATABASE` + `USE`).
-  Lưu ý: bản backup chứa cả bảng `backup_logs` / `shedlock` của chính nó, nên sau khi khôi phục bản ghi backup lúc đó
-  hiện `RUNNING` và nút backup báo bận tối đa 35 phút rồi tự hết.
+  File không chứa dữ liệu bảng `shedlock` (khóa job) và các dòng `RUNNING` của `backup_logs`, nên restore xong vẫn
+  backup được ngay. Lịch sử backup sau khi restore là lịch sử tại lúc tạo file (không có dòng của chính bản đó).
+- File backup chứa toàn bộ dữ liệu tenant (kể cả hash mật khẩu) nên được tạo với quyền `600`; thư mục
+  `Backend/backups/` trên máy chủ chỉ admin máy chủ được đọc.
 - Biến môi trường: `BACKUP_DIR`, `BACKUP_DB_USERNAME` / `BACKUP_DB_PASSWORD` (mặc định = `DB_USERNAME` /
   `DB_PASSWORD`), `MYSQLDUMP_PATH`, `MYSQLDUMP_EXTRA_ARGS` (vd `--column-statistics=0`), `BACKUP_ENABLED`.
 

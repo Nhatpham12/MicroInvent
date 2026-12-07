@@ -169,13 +169,14 @@ public class BackupService {
             Files.createDirectories(dir);
             cred = credentialsFile(dir);
             err = Files.createTempFile(dir, "backup-" + id + "-", ".err");
-            List<String> cmd = command(cred, databases);
-            Result r = exec(cmd, tmp, err);
+            Result r = exec(steps(cred, tenant, databases, dao.showCreateTable("report_" + tenant, "shedlock")),
+                    tmp, err);
             if (r.timedOut()) {
                 dao.markFailed(id, dbList, "Quá thời gian " + props.timeout().toMinutes() + " phút", now());
             } else if (r.exitCode() != 0) {
                 dao.markFailed(id, dbList, "mysqldump lỗi (exit " + r.exitCode() + "): " + tail(err), now());
             } else {
+                ownerOnly(tmp);
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 dao.markSuccess(id, target.toString(), dbList, Files.size(target), now());
                 cleanupOld(dir);
@@ -197,15 +198,99 @@ public class BackupService {
     record Result(int exitCode, boolean timedOut) {
     }
 
-    /** Chạy lệnh, stdout nén gzip vào {@code out}; quá {@code timeout} thì kill. */
-    Result exec(List<String> cmd, Path out, Path errFile) throws IOException {
-        ProcessBuilder pb = new ProcessBuilder(cmd).redirectError(errFile.toFile())
+    /**
+     * Một phần của file backup: {@code header} (SQL ghi thẳng vào file) rồi stdout của lệnh {@code cmd} (null =
+     * không chạy lệnh).
+     */
+    record Step(String header, List<String> cmd) {
+    }
+
+    /**
+     * Các phần ghi nối nhau vào cùng một file .sql.gz:
+     * <ol>
+     * <li>mysqldump mọi database của tenant, trừ 2 bảng của chính cơ chế backup trong DB report: {@code shedlock}
+     * (dump lúc đang chạy sẽ chứa khóa "backup" đang giữ) và {@code backup_logs} (chứa dòng RUNNING của chính bản
+     * này);</li>
+     * <li>{@code backup_logs} không kèm các dòng RUNNING;</li>
+     * <li>{@code CREATE TABLE IF NOT EXISTS shedlock}: restore lên máy mới vẫn có bảng; restore trên máy đang chạy
+     * thì giữ nguyên bảng (DROP bảng sẽ làm ShedLock của instance đang chạy không lấy được khóa tới khi restart).</li>
+     * </ol>
+     *
+     * @param shedlockDdl {@code SHOW CREATE TABLE shedlock} của DB report, null nếu không đọc được
+     */
+    List<Step> steps(Path credentials, String tenant, List<String> databases, String shedlockDdl) {
+        String reportDb = "report_" + tenant;
+        boolean hasReport = databases.contains(reportDb);
+        List<String> main = base(credentials);
+        if (hasReport) {
+            main.add("--ignore-table=" + reportDb + ".shedlock");
+            main.add("--ignore-table=" + reportDb + ".backup_logs");
+        }
+        main.add("--databases");
+        main.addAll(databases);
+        List<Step> steps = new ArrayList<>();
+        steps.add(new Step(null, main));
+        if (hasReport) {
+            String use = "\nUSE `" + reportDb + "`;\n";
+            List<String> logs = base(credentials);
+            logs.addAll(List.of("--where=status <> 'RUNNING'", reportDb, "backup_logs"));
+            steps.add(new Step(use, logs));
+            if (shedlockDdl != null && shedlockDdl.startsWith("CREATE TABLE ")) {
+                steps.add(new Step(use + "CREATE TABLE IF NOT EXISTS "
+                        + shedlockDdl.substring("CREATE TABLE ".length()) + ";\n", null));
+            }
+        }
+        return steps;
+    }
+
+    private List<String> base(Path credentials) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(props.command());
+        // --defaults-extra-file phải là tham số đầu tiên
+        cmd.add("--defaults-extra-file=" + credentials);
+        cmd.add("--host=" + props.host());
+        cmd.add("--port=" + props.port());
+        cmd.addAll(List.of("--single-transaction", "--quick", "--routines", "--triggers", "--hex-blob",
+                "--no-tablespaces", "--default-character-set=utf8mb4"));
+        cmd.addAll(props.extraArgs());
+        return cmd;
+    }
+
+    /**
+     * Chạy lần lượt các lệnh, stdout nén gzip vào {@code out}; lệnh lỗi thì dừng. Tổng thời gian quá
+     * {@code timeout} thì kill.
+     */
+    Result exec(List<Step> steps, Path out, Path errFile) throws IOException {
+        long deadline = System.nanoTime() + props.timeout().toNanos();
+        try (OutputStream gz = new GZIPOutputStream(Files.newOutputStream(out), 64 * 1024)) {
+            for (Step step : steps) {
+                if (step.header() != null) {
+                    gz.write(step.header().getBytes(StandardCharsets.UTF_8));
+                }
+                long left = deadline - System.nanoTime();
+                if (left <= 0) {
+                    return new Result(-1, true);
+                }
+                if (step.cmd() == null) {
+                    continue;
+                }
+                Result r = execOne(step.cmd(), gz, errFile, left);
+                if (r.timedOut() || r.exitCode() != 0) {
+                    return r;
+                }
+            }
+        }
+        return new Result(0, false);
+    }
+
+    private Result execOne(List<String> cmd, OutputStream gz, Path errFile, long timeoutNanos) throws IOException {
+        ProcessBuilder pb = new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.appendTo(errFile.toFile()))
                 .redirectInput(ProcessBuilder.Redirect.from(new java.io.File(nullDevice())));
         Process p = pb.start();
         AtomicBoolean timedOut = new AtomicBoolean();
         Thread watchdog = Thread.ofVirtual().start(() -> {
             try {
-                if (!p.waitFor(props.timeout().toMillis(), TimeUnit.MILLISECONDS)) {
+                if (!p.waitFor(timeoutNanos, TimeUnit.NANOSECONDS)) {
                     timedOut.set(true);
                     p.destroyForcibly();
                 }
@@ -213,8 +298,7 @@ public class BackupService {
                 Thread.currentThread().interrupt();
             }
         });
-        try (InputStream in = p.getInputStream();
-                OutputStream gz = new GZIPOutputStream(Files.newOutputStream(out), 64 * 1024)) {
+        try (InputStream in = p.getInputStream()) {
             in.transferTo(gz);
         } catch (IOException ex) {
             p.destroyForcibly();
@@ -231,19 +315,13 @@ public class BackupService {
         }
     }
 
-    List<String> command(Path credentials, List<String> databases) {
-        List<String> cmd = new ArrayList<>();
-        cmd.add(props.command());
-        // --defaults-extra-file phải là tham số đầu tiên
-        cmd.add("--defaults-extra-file=" + credentials);
-        cmd.add("--host=" + props.host());
-        cmd.add("--port=" + props.port());
-        cmd.addAll(List.of("--single-transaction", "--quick", "--routines", "--triggers", "--hex-blob",
-                "--no-tablespaces", "--default-character-set=utf8mb4"));
-        cmd.addAll(props.extraArgs());
-        cmd.add("--databases");
-        cmd.addAll(databases);
-        return cmd;
+    /** File backup chứa toàn bộ dữ liệu tenant (kể cả hash mật khẩu) → chỉ chủ sở hữu đọc được (600). */
+    static void ownerOnly(Path file) throws IOException {
+        try {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+        } catch (UnsupportedOperationException ex) {
+            // Windows (máy dev): không có quyền POSIX
+        }
     }
 
     private Path credentialsFile(Path dir) throws IOException {

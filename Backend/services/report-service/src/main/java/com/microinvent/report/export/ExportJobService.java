@@ -98,13 +98,12 @@ public class ExportJobService {
         ExportParams params = parseParams(req.params());
         ReportScope.of(params.warehouseIds()); // kho không có quyền → 403 ngay, không tạo job
         int userId = userId(user);
-        if (dao.countActive(userId) >= props.maxActivePerUser()) {
-            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "Đang có " + props.maxActivePerUser()
-                    + " file chờ xuất, vui lòng đợi xong rồi xuất tiếp");
-        }
         String tenant = TenantContext.get();
         String paramsJson = toJson(req.params() == null ? Map.of() : req.params());
-        long id = dao.insert(type.name(), paramsJson, format.name(), userId, now());
+        dao.ensureUserLockRow(userId);
+        long id = dao.insertIfBelowLimit(props.maxActivePerUser(), type.name(), paramsJson, format.name(), userId,
+                now()).orElseThrow(() -> new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "Đang có "
+                        + props.maxActivePerUser() + " file chờ xuất, vui lòng đợi xong rồi xuất tiếp"));
         try {
             executor.execute(() -> runInContext(id, tenant, user, type, format, params));
         } catch (TaskRejectedException ex) {
