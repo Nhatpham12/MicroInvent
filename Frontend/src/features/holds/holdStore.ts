@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
-import { getExportAvailable } from '../exports/exportStore'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
+import { getAvailableStock, registerStockAvailabilitySources } from '../inventory/stockAvailability'
 
 export type HoldStatus = 'ACTIVE' | 'RELEASED' | 'CONSUMED' | 'EXPIRED'
 export type HoldRefType = 'MANUAL' | 'EXPORT_SLIP' | 'TRANSFER' | 'RENTAL'
@@ -85,10 +85,10 @@ const initialHolds: Hold[] = [
   },
   {
     id: 3,
-    productId: 1,
+    productId: 2,
     warehouseId: 1,
-    qty: 4,
-    serial: '',
+    qty: 1,
+    serial: 'SN-MOUSE-001',
     customerId: customers[2].id,
     customerName: String(customers[2].name),
     heldByUserId: 3,
@@ -163,11 +163,7 @@ function getProduct(productId: number) {
 }
 
 function getAvailable(holds: Hold[], productId: number, warehouseId: number) {
-  const stock = getExportAvailable(productId, warehouseId)
-  const held = holds
-    .filter((hold) => hold.status === 'ACTIVE' && hold.productId === productId && hold.warehouseId === warehouseId)
-    .reduce((sum, hold) => sum + hold.qty, 0)
-  return Math.max(0, stock - held)
+  return getAvailableStock(productId, warehouseId, { holds })
 }
 
 type HoldStore = {
@@ -189,6 +185,12 @@ export const useHoldStore = create<HoldStore>((set, get) => ({
     }
     if (getWarehouseTransactionLock(input.warehouseId)) {
       return { error: 'Kho đang khóa giao dịch để kiểm kê.' }
+    }
+    if (input.expiresAt) {
+      const expiryTime = new Date(input.expiresAt).getTime()
+      if (!Number.isFinite(expiryTime) || expiryTime <= Date.now()) {
+        return { error: 'Hạn giữ phải sau thời điểm hiện tại.' }
+      }
     }
     if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 2_147_483_647) {
       return { error: 'Số lượng phải là số nguyên dương hợp lệ.' }
@@ -303,3 +305,7 @@ export function holdReferenceLabel(refType: HoldRefType) {
 export function holdAvailable(holds: Hold[], productId: number, warehouseId: number) {
   return getAvailable(expirePastHolds(holds), productId, warehouseId)
 }
+
+registerStockAvailabilitySources({
+  holds: () => useHoldStore.getState().holds,
+})

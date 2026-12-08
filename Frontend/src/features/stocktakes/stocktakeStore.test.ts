@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mockSessionUser } from '../auth/mockSession'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authenticateMockUser, clearMockSession } from '../auth/mockAuth'
 import {
   getWarehouseTransactionLock,
   stocktakeDifference,
@@ -14,17 +14,24 @@ function serialsFor(item: { hasSerial: boolean; productCode: string }, qty: numb
 
 describe('stocktakes', () => {
   let initialStocktakes: ReturnType<typeof useStocktakeStore.getState>['stocktakes']
-  let initialUserId: number
+  const sessionValues = new Map<string, string>()
 
   beforeEach(() => {
+    sessionValues.clear()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => sessionValues.get(key) ?? null,
+      setItem: (key: string, value: string) => sessionValues.set(key, value),
+      removeItem: (key: string) => sessionValues.delete(key),
+    })
     initialStocktakes = useStocktakeStore.getState().stocktakes
-    initialUserId = mockSessionUser.id
+    authenticateMockUser('manager', '123456')
     useStocktakeStore.setState({ stocktakes: [] })
   })
 
   afterEach(() => {
     useStocktakeStore.setState({ stocktakes: initialStocktakes })
-    mockSessionUser.id = initialUserId
+    clearMockSession()
+    vi.unstubAllGlobals()
   })
 
   it('creates a stock snapshot and calculates count differences', () => {
@@ -75,7 +82,7 @@ describe('stocktakes', () => {
     })))).toBeNull()
     expect(useStocktakeStore.getState().submit(result.record.id)).toBeNull()
     expect(useStocktakeStore.getState().approve(result.record.id)).toContain('không được tự duyệt')
-    mockSessionUser.id += 1
+    authenticateMockUser('manager2', '123456')
     expect(useStocktakeStore.getState().approve(result.record.id)).toBeNull()
     const completed = useStocktakeStore.getState().stocktakes[0]
     expect(completed.status).toBe('COMPLETED')

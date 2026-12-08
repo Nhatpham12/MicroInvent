@@ -3,7 +3,8 @@ import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
 import { warehouseSeed, useWarehouseStore } from '../warehouses/warehouseStore'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
-import { stockAt } from '../inventory/mockInventory'
+import { applyInventoryMovements, stockAt } from '../inventory/mockInventory'
+import { getAvailableStock, registerStockAvailabilitySources } from '../inventory/stockAvailability'
 
 export type ExportStatus = 'PENDING' | 'CONFIRMED' | 'EXPORTED' | 'CANCELLED'
 export type ExportType = 'SALE' | 'DAMAGED' | 'WARRANTY' | 'RETURN_SUPPLIER' | 'OTHER'
@@ -382,12 +383,22 @@ export const useExportStore = create<ExportStore>((set, get) => ({
       return 'Kho xuất không còn đủ tồn khả dụng vì hàng đã được giữ cho phiếu khác.'
     }
     const now = new Date().toISOString()
+    const transitionAllowed =
+      (status === 'CONFIRMED' && slip.status === 'PENDING' && slip.stockReserved) ||
+      (status === 'EXPORTED' && slip.status === 'CONFIRMED') ||
+      (status === 'CANCELLED' && slip.status !== 'EXPORTED' && slip.paidAmount === 0)
+    if (!transitionAllowed) return `Không thể chuyển phiếu từ ${slip.status} sang ${status}.`
+    if (status === 'EXPORTED') {
+      applyInventoryMovements(`export-${id}`, slip.lines.map((line) => ({
+        productId: line.productId,
+        warehouseId: slip.warehouseId,
+        quantity: -line.qty,
+      })))
+    }
     set((state) => ({
       slips: state.slips.map((slip) =>
         slip.id === id &&
-        (status !== 'CANCELLED' || (slip.status !== 'EXPORTED' && slip.paidAmount === 0)) &&
-        (status !== 'CONFIRMED' || (slip.status === 'PENDING' && slip.stockReserved)) &&
-        (status !== 'EXPORTED' || slip.status === 'CONFIRMED')
+        transitionAllowed
           ? {
               ...slip,
               status,
@@ -445,19 +456,7 @@ export const exportProducts: {
 }))
 
 export function getExportAvailable(productId: number, warehouseId: number, excludeSlipId?: number) {
-  const product = exportProducts.find((item) => item.id === productId)
-  if (!product) return 0
-  const reserved = useExportStore.getState().slips
-    .filter((slip) =>
-      slip.id !== excludeSlipId &&
-      slip.warehouseId === warehouseId &&
-      slip.stockReserved &&
-      ['PENDING', 'CONFIRMED'].includes(slip.status),
-    )
-    .reduce((total, slip) => total + slip.lines
-      .filter((line) => line.productId === productId)
-      .reduce((quantity, line) => quantity + line.qty, 0), 0)
-  return Math.max(0, (product.availableByWarehouse[warehouseId] ?? 0) - reserved)
+  return getAvailableStock(productId, warehouseId, { exportId: excludeSlipId })
 }
 
 function getExportShortages(lines: ExportLine[], warehouseId: number, excludeSlipId?: number) {
@@ -469,3 +468,7 @@ function getExportShortages(lines: ExportLine[], warehouseId: number, excludeSli
     requested > getExportAvailable(productId, warehouseId, excludeSlipId),
   )
 }
+
+registerStockAvailabilitySources({
+  exports: () => useExportStore.getState().slips,
+})

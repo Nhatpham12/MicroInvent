@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
+import '../inventory/stockAvailabilityBootstrap'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {

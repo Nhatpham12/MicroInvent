@@ -34,9 +34,17 @@ function protectedRoute(element: ReactNode, roles?: readonly string[]) {
   return <RouteAccess roles={roles}>{element}</RouteAccess>
 }
 
+function GuestOnly({ children }: { children: ReactNode }) {
+  return isMockAuthenticated() ? <Navigate replace to="/dashboard" /> : children
+}
+
+function UnknownRoute() {
+  return <Navigate replace to={isMockAuthenticated() ? '/dashboard' : '/login'} />
+}
+
 const router = createBrowserRouter([
-  { path: '/login', element: <AuthPage mode="login" /> },
-  { path: '/forgot-password', element: <AuthPage mode="forgot" /> },
+  { path: '/login', element: <GuestOnly><AuthPage mode="login" /></GuestOnly> },
+  { path: '/forgot-password', element: <GuestOnly><AuthPage mode="forgot" /></GuestOnly> },
   { path: '/', element: protectedRoute(<Navigate replace to="/dashboard" />) },
   { path: '/dashboard', element: protectedRoute(<DashboardPage />) },
   { path: '/reports', element: protectedRoute(<ReportsPage />) },
@@ -60,7 +68,7 @@ const router = createBrowserRouter([
   { path: '/payments', element: protectedRoute(<PaymentsPage />, ['ADMIN', 'MANAGER', 'ACCOUNTANT']) },
   { path: '/warehouses', element: protectedRoute(<WarehousePage />) },
   { path: '/admin/users', element: protectedRoute(<UsersPage />, ['ADMIN']) },
-  { path: '*', element: <Navigate to="/login" replace /> },
+  { path: '*', element: <UnknownRoute /> },
 ])
 
 function App() {

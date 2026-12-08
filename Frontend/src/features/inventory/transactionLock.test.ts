@@ -1,24 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { useExportStore, getExportAvailable, exportProducts } from '../exports/exportStore'
+import { useHoldStore } from '../holds/holdStore'
 import { useReceiptStore } from '../receipts/receiptStore'
 import { useStocktakeStore } from '../stocktakes/stocktakeStore'
+import { useTransferStore } from '../transfers/transferStore'
+import { useMockInventoryStore } from './mockInventory'
 
 describe('warehouse transaction controls', () => {
   let initialExports: ReturnType<typeof useExportStore.getState>['slips']
   let initialReceipts: ReturnType<typeof useReceiptStore.getState>['receipts']
   let initialStocktakes: ReturnType<typeof useStocktakeStore.getState>['stocktakes']
+  let initialHolds: ReturnType<typeof useHoldStore.getState>['holds']
+  let initialTransfers: ReturnType<typeof useTransferStore.getState>['transfers']
 
   beforeEach(() => {
     initialExports = useExportStore.getState().slips
     initialReceipts = useReceiptStore.getState().receipts
     initialStocktakes = useStocktakeStore.getState().stocktakes
+    initialHolds = useHoldStore.getState().holds
+    initialTransfers = useTransferStore.getState().transfers
     useStocktakeStore.setState({ stocktakes: [] })
+    useHoldStore.setState({ holds: [] })
+    useTransferStore.setState({ transfers: [] })
+    useMockInventoryStore.getState().resetMovements()
   })
 
   afterEach(() => {
     useExportStore.setState({ slips: initialExports })
     useReceiptStore.setState({ receipts: initialReceipts })
     useStocktakeStore.setState({ stocktakes: initialStocktakes })
+    useHoldStore.setState({ holds: initialHolds })
+    useTransferStore.setState({ transfers: initialTransfers })
+    useMockInventoryStore.getState().resetMovements()
   })
 
   it('blocks receipt and export creation and confirmation while a warehouse is locked', () => {
@@ -80,9 +93,10 @@ describe('warehouse transaction controls', () => {
   })
 
   it('subtracts active export reservations from availability and excludes the edited slip', () => {
-    const product = exportProducts.find((item) => item.availableByWarehouse[1] > 0)
+    useExportStore.setState({ slips: [] })
+    const product = exportProducts.find((item) => getExportAvailable(item.id, 1) > 0)
     if (!product) throw new Error('A product with available stock is required.')
-    const available = product.availableByWarehouse[1]
+    const available = getExportAvailable(product.id, 1)
     const sample = initialExports[0]
     const reservation = {
       ...sample,

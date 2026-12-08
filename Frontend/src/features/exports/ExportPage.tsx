@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
 import { mockSessionUser } from '../auth/mockSession'
+import '../inventory/stockAvailabilityBootstrap'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {
   exportPartners,

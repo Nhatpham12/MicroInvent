@@ -211,9 +211,11 @@ function AuthPage({ mode }: AuthPageProps) {
               <button className="primary-button" type="submit">
                 Đăng nhập
               </button>
-              <p className="auth-helper">
-                Đăng nhập demo: <strong>admin / 123456</strong>. Phiên đăng nhập chỉ dùng cho giao diện mẫu.
-              </p>
+              {import.meta.env.DEV && (
+                <p className="auth-helper">
+                  Demo: <strong>admin, manager, manager2, storekeeper, sales hoặc accountant / 123456</strong>. Chỉ dùng cho giao diện mẫu.
+                </p>
+              )}
             </form>
           )}
 

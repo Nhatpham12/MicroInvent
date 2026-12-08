@@ -1,7 +1,9 @@
 import { create } from 'zustand'
+import { hasMockRole } from '../auth/mockAuth'
 import { mockSessionUser } from '../auth/mockSession'
-import { exportProducts } from '../exports/exportStore'
-import { holdAvailable, useHoldStore } from '../holds/holdStore'
+import { catalogConfigs } from '../catalog/catalogData'
+import { applyInventoryMovements } from '../inventory/mockInventory'
+import { getAvailableStock, registerStockAvailabilitySources } from '../inventory/stockAvailability'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
 
@@ -95,7 +97,14 @@ export type ReceiveTransferLineInput = {
   serialsDamaged?: string[]
 }
 
-const products = exportProducts
+const products = catalogConfigs.products.seed.map((product) => ({
+  id: product.id,
+  code: product.code,
+  name: product.name,
+  unit: String(product.unit),
+  hasSerial: Boolean(product.hasSerial),
+  defaultPrice: Number(product.defaultPriceOut),
+}))
 const transferApprovalThreshold = 0
 const timestamp = (day: number, hour: number) =>
   `2026-11-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:15:00`
@@ -124,7 +133,11 @@ function makeLine(
 }
 
 function isManager() {
-  return mockSessionUser.roles.some((role) => ['ADMIN', 'MANAGER'].includes(role))
+  return hasMockRole(['MANAGER'])
+}
+
+function canManageTransfer() {
+  return hasMockRole(['STOREKEEPER', 'MANAGER'])
 }
 
 function isWarehouseLocked(warehouseId: number) {
@@ -137,17 +150,22 @@ function getTransferAvailable(
   transfers: TransferSlip[],
   excludeTransferId?: number,
 ): number {
-  const heldByManualOrExport = holdAvailable(useHoldStore.getState().holds, productId, warehouseId)
-  const reservedByTransfers = transfers
-    .filter((transfer) =>
-      transfer.id !== excludeTransferId &&
-      transfer.fromWarehouseId === warehouseId &&
-      ['PENDING', 'APPROVED', 'IN_TRANSIT'].includes(transfer.status),
-    )
-    .reduce((total, transfer) => total + transfer.lines
-      .filter((line) => line.productId === productId)
-      .reduce((quantity, line) => quantity + line.qtySent, 0), 0)
-  return Math.max(0, heldByManualOrExport - reservedByTransfers)
+  return getAvailableStock(productId, warehouseId, {
+    transfers,
+    transferId: excludeTransferId,
+  })
+}
+
+function validDateOnly(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function localToday() {
+  const date = new Date()
+  const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return adjusted.toISOString().slice(0, 10)
 }
 
 function validateTransferInput(
@@ -163,6 +181,12 @@ function validateTransferInput(
   }
   if (isWarehouseLocked(input.fromWarehouseId) || isWarehouseLocked(input.toWarehouseId)) {
     return 'Kho đang khóa giao dịch để kiểm kê.'
+  }
+  if (input.expectedDate && (!validDateOnly(input.expectedDate) || input.expectedDate < localToday())) {
+    return 'Ngày dự kiến đến không được trước hôm nay.'
+  }
+  if (!Number.isFinite(input.shippingCost) || input.shippingCost < 0) {
+    return 'Phí vận chuyển phải là số không âm hợp lệ.'
   }
   if (!input.lines.length) return 'Phiếu chuyển phải có ít nhất một sản phẩm.'
   const productIds = new Set<number>()
@@ -352,6 +376,16 @@ function validReceiveLines(transfer: TransferSlip, received: ReceiveTransferLine
   })
 }
 
+function hasUnexpectedSerials(transfer: TransferSlip, received: ReceiveTransferLineInput[]) {
+  return transfer.lines.some((line) => {
+    if (!line.hasSerial) return false
+    const result = received.find((item) => item.lineId === line.id)
+    if (!result) return false
+    const sent = new Set(line.serialsSent.map((serial) => serial.trim().toLocaleLowerCase()))
+    return result.serialsReceived.some((serial) => !sent.has(serial.trim().toLocaleLowerCase()))
+  })
+}
+
 function discrepanciesForLine(line: TransferLine, received: ReceiveTransferLineInput): TransferDiscrepancy[] {
   const discrepancies: TransferDiscrepancy[] = []
   if (line.hasSerial) {
@@ -400,7 +434,49 @@ function totalValue(lines: TransferLine[]) {
 }
 
 function statusAfterSubmission(value: number): 'APPROVED' | 'PENDING' {
-  return transferApprovalThreshold <= 0 || value < transferApprovalThreshold ? 'APPROVED' : 'PENDING'
+  return transferApprovalThreshold > 0 && value < transferApprovalThreshold ? 'APPROVED' : 'PENDING'
+}
+
+function inventoryMovementsForTransfer(transfer: TransferSlip) {
+  const movements = new Map<string, number>()
+  const add = (productId: number, warehouseId: number, quantity: number) => {
+    const key = `${productId}:${warehouseId}`
+    movements.set(key, (movements.get(key) ?? 0) + quantity)
+  }
+
+  for (const line of transfer.lines) {
+    const excess = transfer.discrepancies
+      .filter((item) => item.lineId === line.id && item.type === 'EXCESS')
+      .reduce((total, item) => total + item.qty, 0)
+    const damaged = transfer.discrepancies
+      .filter((item) => item.lineId === line.id && item.type === 'DAMAGED')
+      .reduce((total, item) => total + item.qty, 0)
+    add(line.productId, transfer.fromWarehouseId, -(line.qtySent + excess))
+    add(line.productId, transfer.toWarehouseId, Math.max(0, (line.qtyReceived ?? 0) - damaged))
+  }
+
+  for (const discrepancy of transfer.discrepancies) {
+    const line = transfer.lines.find((item) => item.id === discrepancy.lineId)
+    if (!line) continue
+    if (discrepancy.type === 'MISSING') {
+      if (discrepancy.resolution === 'RESEND') {
+        add(line.productId, transfer.fromWarehouseId, -discrepancy.qty)
+        add(line.productId, transfer.toWarehouseId, discrepancy.qty)
+      } else if (discrepancy.resolution === 'RETURN_TO_SOURCE') {
+        add(line.productId, transfer.fromWarehouseId, discrepancy.qty)
+      }
+    } else if (discrepancy.type === 'DAMAGED' && discrepancy.resolution === 'RETURN_TO_SOURCE') {
+      add(line.productId, transfer.fromWarehouseId, discrepancy.qty)
+    } else if (discrepancy.type === 'EXCESS' && discrepancy.resolution === 'RETURN_TO_SOURCE') {
+      add(line.productId, transfer.fromWarehouseId, discrepancy.qty)
+      add(line.productId, transfer.toWarehouseId, -discrepancy.qty)
+    }
+  }
+
+  return [...movements].map(([key, quantity]) => {
+    const [productId, warehouseId] = key.split(':').map(Number)
+    return { productId, warehouseId, quantity }
+  }).filter((movement) => movement.quantity !== 0)
 }
 
 type TransferStore = {
@@ -421,6 +497,7 @@ type TransferStore = {
 export const useTransferStore = create<TransferStore>((set, get) => ({
   transfers: initialTransfers,
   create: (input) => {
+    if (!canManageTransfer()) return { record: null, error: 'Chỉ nhân viên kho hoặc quản lý mới được tạo phiếu chuyển.' }
     const validationError = validateTransferInput(input, get().transfers)
     if (validationError) return { record: null, error: validationError }
     const id = Math.max(0, ...get().transfers.map((transfer) => transfer.id)) + 1
@@ -434,7 +511,7 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
       toWarehouseId: input.toWarehouseId,
       status,
       createdBy: mockSessionUser.fullName,
-      approvedBy: status === 'APPROVED' ? mockSessionUser.fullName : '',
+      approvedBy: status === 'APPROVED' ? 'Tự duyệt' : '',
       shippedBy: '',
       receivedBy: '',
       shippedAt: null,
@@ -455,6 +532,7 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     return { record: transfer, error: null }
   },
   update: (id, input) => {
+    if (!canManageTransfer()) return 'Chỉ nhân viên kho hoặc quản lý mới được sửa phiếu chuyển.'
     const current = get().transfers.find((transfer) => transfer.id === id)
     if (!current || current.status !== 'DRAFT') return 'Chỉ có thể sửa phiếu nháp.'
     const validationError = validateTransferInput(input, get().transfers, id)
@@ -480,6 +558,7 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     return null
   },
   submit: (id) => {
+    if (!canManageTransfer()) return 'Chỉ nhân viên kho hoặc quản lý mới được gửi duyệt phiếu chuyển.'
     const transfer = get().transfers.find((item) => item.id === id)
     if (!transfer || transfer.status !== 'DRAFT') return 'Chỉ có thể gửi duyệt phiếu nháp.'
     const validationError = validateTransferInput({
@@ -498,7 +577,7 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     const status = statusAfterSubmission(transfer.totalValue)
     set((state) => ({
       transfers: state.transfers.map((item) => item.id === id
-        ? { ...item, status, approvedBy: status === 'APPROVED' ? mockSessionUser.fullName : '' }
+        ? { ...item, status, approvedBy: status === 'APPROVED' ? 'Tự duyệt' : '' }
         : item),
     }))
     return null
@@ -510,9 +589,10 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     if (isWarehouseLocked(transfer.fromWarehouseId) || isWarehouseLocked(transfer.toWarehouseId)) {
       return 'Kho đang khóa giao dịch để kiểm kê.'
     }
-    if (transfer.lines.some((line) =>
-      line.qtySent > getTransferAvailable(line.productId, transfer.fromWarehouseId, get().transfers, id),
-    )) {
+    if (transfer.lines.some((line) => {
+      const currentAvailability = getTransferAvailable(line.productId, transfer.fromWarehouseId, get().transfers, id)
+      return line.qtySent > currentAvailability
+    })) {
       return 'Kho nguồn không còn đủ tồn khả dụng.'
     }
     set((state) => ({
@@ -535,6 +615,7 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     return null
   },
   ship: (id, trackingNo) => {
+    if (!canManageTransfer()) return 'Chỉ nhân viên kho hoặc quản lý mới được xuất chuyển.'
     const transfer = get().transfers.find((item) => item.id === id)
     if (!transfer || transfer.status !== 'APPROVED') return 'Chỉ có thể xuất chuyển phiếu đã duyệt.'
     if (isWarehouseLocked(transfer.fromWarehouseId) || isWarehouseLocked(transfer.toWarehouseId)) {
@@ -554,9 +635,11 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     return null
   },
   receive: (id, lines) => {
+    if (!canManageTransfer()) return 'Chỉ nhân viên kho hoặc quản lý mới được nhận phiếu chuyển.'
     const transfer = get().transfers.find((item) => item.id === id)
     if (!transfer || transfer.status !== 'IN_TRANSIT') return 'Chỉ có thể nhận phiếu đang vận chuyển.'
     if (isWarehouseLocked(transfer.toWarehouseId)) return 'Kho đang khóa giao dịch để kiểm kê.'
+    if (hasUnexpectedSerials(transfer, lines)) return 'Serial không thuộc phiếu chuyển.'
     if (!validReceiveLines(transfer, lines)) return 'Số lượng nhận, serial hoặc số hàng hỏng không hợp lệ.'
     const discrepancies = transfer.lines.flatMap((line) => {
       const receivedLine = lines.find((item) => item.lineId === line.id)
@@ -585,7 +668,17 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     const transfer = get().transfers.find((item) => item.id === id)
     if (!isManager()) return 'Chỉ quản lý mới được xử lý sai lệch chuyển kho.'
     if (!transfer || transfer.status !== 'DISCREPANCY') return 'Phiếu không có sai lệch cần xử lý.'
-    if (!transfer.discrepancies.some((item) => item.id === discrepancyId)) return 'Không tìm thấy sai lệch cần xử lý.'
+    const discrepancy = transfer.discrepancies.find((item) => item.id === discrepancyId)
+    if (!discrepancy) return 'Không tìm thấy sai lệch cần xử lý.'
+    if (discrepancy.resolution) return 'Sai lệch đã được xử lý.'
+    const permittedResolutions: Record<TransferDiscrepancyType, TransferDiscrepancyResolution[]> = {
+      MISSING: ['RESEND', 'LOSS', 'RETURN_TO_SOURCE'],
+      DAMAGED: ['LOSS', 'RETURN_TO_SOURCE'],
+      EXCESS: ['RETURN_TO_SOURCE'],
+    }
+    if (!permittedResolutions[discrepancy.type].includes(resolution)) {
+      return 'Cách xử lý không áp dụng cho loại sai lệch này.'
+    }
     set((state) => ({
       transfers: state.transfers.map((item) => item.id === id
         ? {
@@ -600,7 +693,9 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
   },
   completeReceived: (id) => {
     const transfer = get().transfers.find((item) => item.id === id)
+    if (!isManager()) return 'Chỉ quản lý mới được hoàn tất phiếu chuyển.'
     if (!transfer || transfer.status !== 'RECEIVED') return 'Chỉ có thể hoàn tất phiếu đã nhận đủ hàng.'
+    applyInventoryMovements(`transfer-${id}`, inventoryMovementsForTransfer(transfer))
     set((state) => ({
       transfers: state.transfers.map((item) => item.id === id ? { ...item, status: 'COMPLETED' } : item),
     }))
@@ -608,14 +703,17 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
   },
   completeDiscrepancy: (id) => {
     const transfer = get().transfers.find((item) => item.id === id)
+    if (!isManager()) return 'Chỉ quản lý mới được hoàn tất phiếu chuyển.'
     if (!transfer || transfer.status !== 'DISCREPANCY') return 'Phiếu không có sai lệch cần xử lý.'
     if (transfer.discrepancies.some((item) => !item.resolution)) return 'Cần xử lý từng dòng sai lệch trước khi hoàn tất.'
+    applyInventoryMovements(`transfer-${id}`, inventoryMovementsForTransfer(transfer))
     set((state) => ({
       transfers: state.transfers.map((item) => item.id === id ? { ...item, status: 'COMPLETED' } : item),
     }))
     return null
   },
   cancel: (id) => {
+    if (!canManageTransfer()) return 'Chỉ nhân viên kho hoặc quản lý mới được hủy phiếu chuyển.'
     const transfer = get().transfers.find((item) => item.id === id)
     if (!transfer || !['DRAFT', 'PENDING', 'APPROVED'].includes(transfer.status)) {
       return 'Chỉ có thể hủy phiếu nháp, đang chờ duyệt hoặc đã duyệt.'
@@ -626,9 +724,14 @@ export const useTransferStore = create<TransferStore>((set, get) => ({
     set((state) => ({
       transfers: state.transfers.map((item) => item.id === id ? { ...item, status: 'CANCELLED' } : item),
     }))
+
     return null
   },
 }))
+
+registerStockAvailabilitySources({
+  transfers: () => useTransferStore.getState().transfers,
+})
 
 export const transferWarehouses = warehouseSeed
 

@@ -1,23 +1,23 @@
-import { mockSessionUser } from './mockSession'
+import { getMockSessionUser, getMockSessionUsername, isKnownMockUser, mockSessionStorageKey } from './mockSession'
 
-const sessionStorageKey = 'microinvent.mock-session'
-const demoUsername = 'admin'
 const demoPassword = '123456'
 
 export function authenticateMockUser(username: string, password: string) {
-  if (username.trim() !== demoUsername || password !== demoPassword) return false
-  localStorage.setItem(sessionStorageKey, demoUsername)
+  const normalizedUsername = username.trim().toLocaleLowerCase()
+  if (!isKnownMockUser(normalizedUsername) || password !== demoPassword) return false
+  localStorage.setItem(mockSessionStorageKey, JSON.stringify({ username: normalizedUsername }))
   return true
 }
 
 export function isMockAuthenticated() {
-  return localStorage.getItem(sessionStorageKey) === demoUsername
+  const username = getMockSessionUsername()
+  return username !== null && isKnownMockUser(username)
 }
 
 export function clearMockSession() {
-  localStorage.removeItem(sessionStorageKey)
+  localStorage.removeItem(mockSessionStorageKey)
 }
 
 export function hasMockRole(roles: readonly string[]) {
-  return roles.some((role) => mockSessionUser.roles.includes(role))
+  return getMockSessionUser().roles.some((role) => roles.includes(role))
 }

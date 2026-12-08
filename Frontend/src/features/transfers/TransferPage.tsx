@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
+import '../inventory/stockAvailabilityBootstrap'
+import { hasMockRole } from '../auth/mockAuth'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore } from '../warehouses/warehouseStore'
 import {
@@ -47,6 +49,8 @@ function parseSerials(value: string) {
 function TransferPage() {
   const [now] = useState(() => Date.now())
   const transfers = useTransferStore((state) => state.transfers)
+  const canOperate = hasMockRole(['STOREKEEPER', 'MANAGER'])
+  const canManage = hasMockRole(['MANAGER'])
   const warehouseRecords = useWarehouseStore((state) => state.warehouses)
   const activeWarehouses = warehouseRecords.filter((warehouse) => warehouse.status === 'ACTIVE')
   const defaultWarehouseId = warehouseRecords.find((warehouse) => warehouse.isDefault && warehouse.status === 'ACTIVE')?.id ??
@@ -96,7 +100,7 @@ function TransferPage() {
     ? Boolean(getWarehouseTransactionLock(selected.fromWarehouseId) || getWarehouseTransactionLock(selected.toWarehouseId))
     : false
   const formLocked = Boolean(getWarehouseTransactionLock(fromWarehouseId) || getWarehouseTransactionLock(toWarehouseId))
-  const sourceProducts = useMemo(() => transferProducts(fromWarehouseId), [fromWarehouseId])
+  const sourceProducts = transferProducts(fromWarehouseId)
 
   const rows = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('vi')
@@ -370,9 +374,11 @@ function TransferPage() {
             <p className="transfer-breadcrumb">Trang chủ / Nghiệp vụ / Chuyển kho</p>
             <h1>Chuyển kho</h1>
           </div>
-          <button className="transfer-button transfer-button-primary" onClick={resetForm} type="button">
-            <span aria-hidden="true">＋</span> Tạo phiếu chuyển
-          </button>
+          {canOperate && (
+            <button className="transfer-button transfer-button-primary" onClick={resetForm} type="button">
+              <span aria-hidden="true">＋</span> Tạo phiếu chuyển
+            </button>
+          )}
         </div>
 
         <section aria-label="Bộ lọc phiếu chuyển kho" className="transfer-filter-card">
@@ -636,6 +642,7 @@ function TransferPage() {
                   <div><span>Kho nguồn</span><strong>{transferWarehouse(selected.fromWarehouseId)?.code} – {transferWarehouse(selected.fromWarehouseId)?.name}</strong></div>
                   <div><span>Kho đích</span><strong>{transferWarehouse(selected.toWarehouseId)?.code} – {transferWarehouse(selected.toWarehouseId)?.name}</strong></div>
                   <div><span>Người tạo</span><strong>{selected.createdBy}</strong></div>
+                  {selected.approvedBy && <div><span>Người duyệt</span><strong>{selected.approvedBy}</strong></div>}
                   <div><span>Ngày dự kiến</span><strong>{dateLabel(selected.expectedDate)}</strong></div>
                   <div><span>Hình thức</span><strong>{selected.shippingMethod === 'CARRIER' ? 'Đơn vị vận chuyển' : 'Vận chuyển nội bộ'}</strong></div>
                   <div><span>Mã vận đơn</span><strong>{selected.trackingNo || '—'}</strong></div>
@@ -683,7 +690,7 @@ function TransferPage() {
                                     value={receivedDraft[line.id]?.serials ?? ''}
                                   />
                                 )}
-                                {line.hasSerial && <small>Serial lạ sẽ được ghi nhận là hàng thừa để xử lý.</small>}
+                                {line.hasSerial && <small>Chỉ nhận serial có trong phiếu chuyển.</small>}
                               </td>
                             )}
                             {selected.status === 'IN_TRANSIT' && (
@@ -733,6 +740,7 @@ function TransferPage() {
                             </span>
                             <select
                               aria-label={`Cách xử lý ${labels[discrepancy.type]} ${line?.productName ?? ''}`}
+                              disabled={!canManage || Boolean(discrepancy.resolution)}
                               onChange={(event) => {
                                 const resolution = event.target.value as TransferDiscrepancyResolution
                                 const error = resolveDiscrepancy(selected.id, discrepancy.id, resolution)
@@ -745,8 +753,8 @@ function TransferPage() {
                               value={discrepancy.resolution ?? ''}
                             >
                               <option value="">Chọn cách xử lý</option>
-                              <option value="RESEND">Gửi bù</option>
-                              <option value="LOSS">Ghi nhận mất / hỏng</option>
+                              {discrepancy.type === 'MISSING' && <option value="RESEND">Gửi bù</option>}
+                              {discrepancy.type !== 'EXCESS' && <option value="LOSS">Ghi nhận mất / hỏng</option>}
                               <option value="RETURN_TO_SOURCE">Trả về kho nguồn</option>
                             </select>
                           </label>
@@ -772,7 +780,7 @@ function TransferPage() {
                 {formError && <p className="transfer-form-error" role="alert">{formError}</p>}
                 <div className="transfer-detail-actions">
                   <button className="transfer-button transfer-button-secondary" onClick={() => setSelectedId(null)} type="button">Đóng</button>
-                  {selected.status === 'DRAFT' && (
+                  {selected.status === 'DRAFT' && canOperate && (
                     <>
                       <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>
                       <button className="transfer-button transfer-button-secondary" disabled={selectedLocked} onClick={() => openEdit(selected)} type="button">Sửa phiếu</button>
@@ -781,8 +789,8 @@ function TransferPage() {
                   )}
                   {selected.status === 'PENDING' && (
                     <>
-                      <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>
-                      <button className="transfer-button transfer-button-secondary" onClick={() => {
+                      {canOperate && <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>}
+                      {canManage && <button className="transfer-button transfer-button-secondary" onClick={() => {
                         const reason = window.prompt('Nhập lý do từ chối phiếu:')
                         if (reason === null) return
                         const error = reject(selected.id, reason)
@@ -791,23 +799,23 @@ function TransferPage() {
                           setFormError('')
                           setFeedback(`Đã từ chối phiếu ${selected.code} và chuyển về nháp.`)
                         }
-                      }} type="button">Từ chối</button>
-                      <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={() => runAction(approve, `Đã duyệt phiếu ${selected.code}.`)} type="button">Duyệt phiếu</button>
+                      }} type="button">Từ chối</button>}
+                      {canManage && <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={() => runAction(approve, `Đã duyệt phiếu ${selected.code}.`)} type="button">Duyệt phiếu</button>}
                     </>
                   )}
-                  {selected.status === 'APPROVED' && (
+                  {selected.status === 'APPROVED' && canOperate && (
                     <>
                       <button className="transfer-button transfer-button-danger" disabled={selectedLocked} onClick={confirmCancel} type="button">Hủy phiếu</button>
                       <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={confirmShipment} type="button">Xuất chuyển</button>
                     </>
                   )}
-                  {selected.status === 'IN_TRANSIT' && (
+                  {selected.status === 'IN_TRANSIT' && canOperate && (
                     <button className="transfer-button transfer-button-primary" disabled={selectedLocked} onClick={confirmReceipt} type="button">Xác nhận nhận hàng</button>
                   )}
-                  {selected.status === 'RECEIVED' && (
+                  {selected.status === 'RECEIVED' && canManage && (
                     <button className="transfer-button transfer-button-primary" onClick={() => runAction(completeReceived, `Đã hoàn tất phiếu ${selected.code}.`)} type="button">Hoàn tất phiếu</button>
                   )}
-                  {selected.status === 'DISCREPANCY' && (
+                  {selected.status === 'DISCREPANCY' && canManage && (
                     <button
                       className="transfer-button transfer-button-primary"
                       disabled={selected.discrepancies.some((item) => !item.resolution)}

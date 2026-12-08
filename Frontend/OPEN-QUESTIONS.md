@@ -13,10 +13,9 @@ Tài liệu này chỉ liệt kê các quy tắc và hợp đồng tích hợp c
 
 ### Chuyển kho
 
-- Cần xác nhận ngưỡng giá trị bỏ qua bước duyệt; bản mẫu đang hiểu ngưỡng `0` là tự duyệt mọi phiếu theo mô tả seed.
-- Cần chốt vai trò theo từng hành động. Bản mẫu hiện chỉ chặn duyệt/từ chối/xử lý sai lệch cho quản lý; các vai trò còn lại chưa được xác nhận.
-- Bản mẫu đã tách sai lệch thiếu/hỏng/thừa theo dòng và hỗ trợ gửi bù, ghi nhận mất/hỏng hoặc trả về kho nguồn; cần xác nhận đây là các cách xử lý nghiệp vụ chính thức.
-- Nhận serial ngoài danh sách chuyển được ghi thành sai lệch thừa; cần xác nhận quy tắc nhận serial và đối soát với API.
+- Cần xác nhận giá trị ngưỡng duyệt chính thức. Mốc `0` hiện yêu cầu MANAGER duyệt mọi phiếu, khớp hành vi backend đã đối chiếu.
+- FE mẫu áp dụng quyền hiện thấy trong backend: MANAGER duyệt/từ chối/xử lý sai lệch/hoàn tất; STOREKEEPER hoặc MANAGER tạo/gửi/xuất/nhận/hủy. ADMIN không tự động bỏ qua quyền MANAGER-only.
+- FE giới hạn RESEND/LOSS/RETURN_TO_SOURCE theo loại sai lệch, khóa sai lệch sau khi xử lý và từ chối serial không thuộc phiếu. Cách điều chỉnh tồn khi gửi bù/trả nguồn vẫn chỉ là mô phỏng phía trình duyệt, cần đối chiếu API khi tích hợp.
 
 ### Thuê / mượn
 
