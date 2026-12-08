@@ -1,0 +1,662 @@
+.stocktake-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px 32px 40px;
+  color: #172033;
+}
+
+.stocktake-title-row,
+.stocktake-modal-header,
+.stocktake-detail-heading,
+.stocktake-modal-actions,
+.stocktake-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.stocktake-title-row h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+.stocktake-breadcrumb,
+.stocktake-detail-kicker {
+  margin: 0 0 6px;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.stocktake-button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 0 15px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stocktake-button-primary {
+  color: #fff;
+  background: #315ed2;
+}
+
+.stocktake-button-primary:hover {
+  background: #254db6;
+}
+
+.stocktake-button-secondary {
+  color: #344054;
+  border-color: #d7dce5;
+  background: #fff;
+}
+
+.stocktake-button-secondary:hover {
+  background: #f7f8fa;
+}
+
+.stocktake-button-danger {
+  color: #b42318;
+  border-color: #fecdca;
+  background: #fff;
+}
+
+.stocktake-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.stocktake-summary-grid article,
+.stocktake-filter-card,
+.stocktake-card {
+  min-width: 0;
+  border: 1px solid #e3e7ee;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 3%);
+}
+
+.stocktake-summary-grid article {
+  display: flex;
+  min-height: 112px;
+  flex-direction: column;
+  justify-content: center;
+  padding: 16px 18px;
+}
+
+.stocktake-summary-grid article span {
+  color: #687386;
+  font-size: 13px;
+}
+
+.stocktake-summary-grid article strong {
+  margin: 4px 0;
+  color: #202b3c;
+  font-size: 26px;
+}
+
+.stocktake-summary-grid article small {
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.stocktake-filter-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+}
+
+.stocktake-search {
+  display: flex;
+  min-width: 220px;
+  height: 40px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #d7dce5;
+  border-radius: 7px;
+  padding: 0 11px;
+  color: #778196;
+}
+
+.stocktake-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: #172033;
+  font: inherit;
+  font-size: 14px;
+}
+
+.stocktake-filter-card select,
+.stocktake-form select,
+.stocktake-form textarea,
+.stocktake-count-table input,
+.stocktake-count-table textarea {
+  min-width: 0;
+  border: 1px solid #d7dce5;
+  border-radius: 6px;
+  padding: 9px 10px;
+  color: #344054;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+
+.stocktake-filter-card select,
+.stocktake-form select {
+  height: 40px;
+}
+
+.stocktake-filter-card select {
+  min-width: 155px;
+}
+
+.stocktake-card {
+  overflow: hidden;
+}
+
+.stocktake-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.stocktake-card-heading h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.stocktake-card-heading p {
+  margin: 0;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.stocktake-sample-label {
+  color: #946200;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.stocktake-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.stocktake-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.stocktake-table th,
+.stocktake-table td {
+  border-bottom: 1px solid #edf0f4;
+  padding: 12px 14px;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.stocktake-table th {
+  color: #687386;
+  background: #fafbfc;
+  font-weight: 600;
+}
+
+.stocktake-table td {
+  color: #344054;
+}
+
+.stocktake-table td strong,
+.stocktake-table td small {
+  display: block;
+}
+
+.stocktake-table td small {
+  margin-top: 3px;
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.stocktake-code-link,
+.stocktake-row-action {
+  border: 0;
+  padding: 0;
+  color: #315ed2;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stocktake-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-draft {
+  color: #667085;
+  background: #f2f4f7;
+}
+
+.status-counting {
+  color: #175cd3;
+  background: #eff8ff;
+}
+
+.status-pending-approval {
+  color: #b54708;
+  background: #fffaeb;
+}
+
+.status-completed {
+  color: #067647;
+  background: #ecfdf3;
+}
+
+.status-cancelled {
+  color: #667085;
+  background: #f2f4f7;
+}
+
+.stocktake-diff-positive {
+  color: #067647 !important;
+  font-weight: 600;
+}
+
+.stocktake-diff-negative {
+  color: #b42318 !important;
+  font-weight: 600;
+}
+
+.stocktake-empty {
+  height: 100px;
+  color: #7a8497 !important;
+  text-align: center;
+}
+
+.stocktake-footer {
+  border-top: 1px solid #edf0f4;
+  padding: 14px 18px;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.stocktake-warning {
+  margin: 0;
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: #946200;
+  background: #fffaeb;
+  font-size: 12px;
+}
+
+.stocktake-feedback {
+  position: fixed;
+  z-index: 25;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  max-width: min(440px, calc(100vw - 32px));
+  align-items: center;
+  gap: 16px;
+  border: 1px solid #b7ebc6;
+  border-radius: 8px;
+  padding: 12px 14px;
+  color: #067647;
+  background: #f0fdf4;
+  box-shadow: 0 8px 24px rgb(16 24 40 / 12%);
+  font-size: 14px;
+}
+
+.stocktake-feedback button,
+.stocktake-close-button {
+  border: 0;
+  color: #667085;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.stocktake-feedback button {
+  font-size: 20px;
+}
+
+.stocktake-modal-backdrop {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  overflow-y: auto;
+  place-items: center;
+  padding: 24px;
+  background: rgb(16 24 40 / 48%);
+}
+
+.stocktake-modal {
+  width: min(100%, 760px);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgb(16 24 40 / 24%);
+}
+
+.stocktake-detail-modal {
+  width: min(100%, 1180px);
+}
+
+.stocktake-modal-header {
+  align-items: flex-start;
+  border-bottom: 1px solid #edf0f4;
+  padding: 22px 24px 18px;
+}
+
+.stocktake-modal-header h2 {
+  margin: 0 0 8px;
+  color: #202b3c;
+  font-size: 19px;
+}
+
+.stocktake-modal-header p:not(.stocktake-detail-kicker) {
+  margin: 0;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.stocktake-close-button {
+  padding: 0 2px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.stocktake-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 24px 24px;
+}
+
+.stocktake-form > label:not(.stocktake-checkbox-label) {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  color: #344054;
+  font-size: 13px;
+}
+
+.stocktake-form > label > span b {
+  color: #d92d20;
+}
+
+.stocktake-form-full {
+  grid-column: 1 / -1;
+}
+
+.stocktake-form textarea,
+.stocktake-count-table textarea {
+  resize: vertical;
+}
+
+.stocktake-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #344054;
+  font-size: 13px;
+}
+
+.stocktake-checkbox-label input,
+.stocktake-product-picker input {
+  width: 16px;
+  height: 16px;
+  accent-color: #315ed2;
+}
+
+.stocktake-product-picker {
+  display: grid;
+  max-height: 190px;
+  overflow-y: auto;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 14px;
+  border: 1px solid #d7dce5;
+  border-radius: 7px;
+  padding: 12px;
+}
+
+.stocktake-product-picker legend {
+  padding: 0 5px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stocktake-product-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #475467;
+  font-size: 12px;
+}
+
+.stocktake-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.stocktake-modal-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  border-top: 1px solid #edf0f4;
+  margin-top: 2px;
+  padding-top: 16px;
+}
+
+.stocktake-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 24px 24px;
+}
+
+.stocktake-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.stocktake-detail-meta div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.stocktake-detail-meta span {
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.stocktake-detail-meta strong {
+  overflow-wrap: anywhere;
+  color: #344054;
+  font-size: 13px;
+}
+
+.stocktake-meta-full {
+  grid-column: 1 / -1;
+}
+
+.stocktake-detail-heading {
+  align-items: flex-end;
+}
+
+.stocktake-detail-heading h3 {
+  margin: 0 0 4px;
+  color: #344054;
+  font-size: 15px;
+}
+
+.stocktake-detail-heading p,
+.stocktake-detail-heading > span {
+  margin: 0;
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.stocktake-detail-heading p strong {
+  color: #344054;
+}
+
+.stocktake-count-table {
+  min-width: 900px;
+}
+
+.stocktake-count-table td:first-child {
+  min-width: 190px;
+  white-space: normal;
+}
+
+.stocktake-count-table input,
+.stocktake-count-table textarea {
+  width: 140px;
+  box-sizing: border-box;
+}
+
+.stocktake-count-table input {
+  height: 38px;
+}
+
+.stocktake-detail-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid #edf0f4;
+  padding-top: 16px;
+}
+
+@media (max-width: 1050px) {
+  .stocktake-page {
+    padding: 24px 20px 32px;
+  }
+
+  .stocktake-filter-card {
+    flex-wrap: wrap;
+  }
+
+  .stocktake-search {
+    flex-basis: 100%;
+  }
+
+  .stocktake-detail-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .stocktake-page {
+    gap: 16px;
+    padding: 18px 14px 28px;
+  }
+
+  .stocktake-title-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .stocktake-title-row h1 {
+    font-size: 22px;
+  }
+
+  .stocktake-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stocktake-summary-grid article {
+    min-height: 92px;
+  }
+
+  .stocktake-filter-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .stocktake-filter-card select,
+  .stocktake-filter-card .stocktake-button {
+    width: 100%;
+  }
+
+  .stocktake-card-heading {
+    flex-direction: column;
+  }
+
+  .stocktake-modal-backdrop {
+    align-items: start;
+    padding: 12px;
+  }
+
+  .stocktake-form {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 18px;
+  }
+
+  .stocktake-modal-header {
+    padding: 18px;
+  }
+
+  .stocktake-form-full,
+  .stocktake-product-picker,
+  .stocktake-error,
+  .stocktake-modal-actions {
+    grid-column: auto;
+  }
+
+  .stocktake-product-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stocktake-modal-actions {
+    justify-content: stretch;
+  }
+
+  .stocktake-modal-actions .stocktake-button,
+  .stocktake-detail-actions .stocktake-button {
+    flex: 1;
+  }
+
+  .stocktake-detail-content {
+    padding: 18px;
+  }
+
+  .stocktake-detail-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stocktake-detail-actions {
+    justify-content: stretch;
+  }
+}

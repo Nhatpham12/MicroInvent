@@ -11,6 +11,7 @@ import {
   getExportAvailable,
   useExportStore,
 } from './exportStore'
+import { selectWarehouseTransactionLock, useStocktakeStore } from '../stocktakes/stocktakeStore'
 import type {
   DeliveryMethod,
   ExportInput,
@@ -302,6 +303,9 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
   const update = useExportStore((state) => state.update)
   const setStatus = useExportStore((state) => state.setStatus)
   const [warehouseId, setWarehouseId] = useState(slip?.warehouseId ?? exportWarehouses[0].id)
+  const warehouseLock = useStocktakeStore((state) =>
+    selectWarehouseTransactionLock(state.stocktakes, warehouseId),
+  )
   const [customerId, setCustomerId] = useState(slip?.customerId ? String(slip.customerId) : '')
   const [exportType, setExportType] = useState<ExportType>(slip?.exportType ?? 'SALE')
   const [salesUserId, setSalesUserId] = useState(slip?.salesUserId ?? mockSessionUser.id)
@@ -363,6 +367,10 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
+    if (warehouseLock) {
+      setError('Kho đang khóa giao dịch để kiểm kê.')
+      return
+    }
     const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null
     const confirmImmediately = submitter instanceof HTMLButtonElement && submitter.value === 'confirm'
     if (isSale && !customerId) {
@@ -438,7 +446,11 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
         ? 'Lưu thay đổi và xác nhận phiếu xuất?'
         : 'Lưu thay đổi phiếu xuất? Phiếu đã xác nhận sẽ trở về trạng thái chờ xác nhận.'
       if (window.confirm(prompt)) {
-        update(slip.id, input)
+        const updateError = update(slip.id, input)
+        if (updateError) {
+          setError(updateError)
+          return
+        }
         if (confirmImmediately) {
           const statusError = setStatus(slip.id, 'CONFIRMED')
           if (statusError) {
@@ -452,16 +464,20 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
       return
     }
     if (confirmImmediately && !window.confirm('Tạo và xác nhận phiếu xuất này?')) return
-    const created = create(input)
+    const result = create(input)
+    if (result.error || !result.record) {
+      setError(result.error ?? 'Không thể tạo phiếu xuất.')
+      return
+    }
     if (confirmImmediately) {
-      const statusError = setStatus(created.id, 'CONFIRMED')
+      const statusError = setStatus(result.record.id, 'CONFIRMED')
       if (statusError) {
         setError(statusError)
         return
       }
     }
     setIsDirty(false)
-    navigate(`/exports/${created.id}`)
+    navigate(`/exports/${result.record.id}`)
   }
 
   return (
@@ -624,10 +640,11 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
             </section>
           </div>
           {error && <p className="export-form-error" role="alert">{error}</p>}
+          {warehouseLock && <p className="export-form-error" role="alert">Kho đang khóa giao dịch để kiểm kê.</p>}
           <div className="export-form-actions">
             <Link className="export-button export-button-secondary" to="/exports">Hủy</Link>
-            <button className="export-button export-button-secondary" name="action" type="submit" value="draft">{slip ? 'Lưu thay đổi' : 'Lưu nháp'}</button>
-            <button className="export-button export-button-primary" name="action" type="submit" value="confirm">Xác nhận</button>
+            <button className="export-button export-button-secondary" disabled={Boolean(warehouseLock)} name="action" type="submit" value="draft">{slip ? 'Lưu thay đổi' : 'Lưu nháp'}</button>
+            <button className="export-button export-button-primary" disabled={Boolean(warehouseLock)} name="action" type="submit" value="confirm">Xác nhận</button>
           </div>
           <p className="export-form-hint">Dữ liệu đang dùng bộ dữ liệu mẫu trong trình duyệt.</p>
         </form>
@@ -638,6 +655,9 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
 
 function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.getState>['slips'][number] }) {
   const setStatus = useExportStore((state) => state.setStatus)
+  const warehouseLocked = useStocktakeStore((state) =>
+    Boolean(selectWarehouseTransactionLock(state.stocktakes, slip.warehouseId)),
+  )
   const navigate = useNavigate()
 
   function confirmStatus(status: ExportStatus, prompt: string) {
@@ -669,9 +689,9 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
           <div className="export-detail-actions">
             <button className="export-button export-button-secondary" onClick={() => window.print()} type="button">In PDF</button>
             {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-secondary" disabled={!canEditOrCancel} onClick={() => navigate(`/exports/${slip.id}/edit`)} title={canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi chỉnh sửa.'} type="button">Sửa phiếu</button>}
-            {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-danger" disabled={!canEditOrCancel} onClick={() => confirmStatus('CANCELLED', 'Bạn có chắc muốn hủy phiếu xuất này?')} title={canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>}
-            {slip.status === 'PENDING' && <button className="export-button export-button-primary" disabled={!slip.stockReserved} onClick={() => confirmStatus('CONFIRMED', 'Xác nhận phiếu xuất?')} type="button">Xác nhận</button>}
-            {slip.status === 'CONFIRMED' && <button className="export-button export-button-primary" onClick={() => confirmStatus('EXPORTED', 'Xác nhận đã xuất hàng khỏi kho?')} type="button">Xuất kho</button>}
+            {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-danger" disabled={!canEditOrCancel || (slip.status === 'CONFIRMED' && warehouseLocked)} onClick={() => confirmStatus('CANCELLED', 'Bạn có chắc muốn hủy phiếu xuất này?')} title={slip.status === 'CONFIRMED' && warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>}
+            {slip.status === 'PENDING' && <button className="export-button export-button-primary" disabled={!slip.stockReserved || warehouseLocked} onClick={() => confirmStatus('CONFIRMED', 'Xác nhận phiếu xuất?')} title={warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : undefined} type="button">Xác nhận</button>}
+            {slip.status === 'CONFIRMED' && <button className="export-button export-button-primary" disabled={warehouseLocked} onClick={() => confirmStatus('EXPORTED', 'Xác nhận đã xuất hàng khỏi kho?')} title={warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : undefined} type="button">Xuất kho</button>}
           </div>
         </div>
         {slip.paidAmount > 0 && ['PENDING', 'CONFIRMED'].includes(slip.status) && (

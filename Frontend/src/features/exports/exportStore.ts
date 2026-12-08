@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
 import { catalogConfigs } from '../catalog/catalogData'
+import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
+import { stockAt } from '../inventory/mockInventory'
 import { receiptWarehouses } from '../receipts/receiptStore'
 
 export type ExportStatus = 'PENDING' | 'CONFIRMED' | 'EXPORTED' | 'CANCELLED'
@@ -310,14 +312,17 @@ function calculateTotals(lines: ExportLine[], vatRate: string) {
 
 type ExportStore = {
   slips: ExportSlip[]
-  create: (input: ExportInput) => ExportSlip
-  update: (id: number, input: ExportInput) => void
+  create: (input: ExportInput) => { record: ExportSlip | null; error: string | null }
+  update: (id: number, input: ExportInput) => string | null
   setStatus: (id: number, status: ExportStatus) => string | null
 }
 
 export const useExportStore = create<ExportStore>((set, get) => ({
   slips: initialExports,
   create: (input) => {
+    if (getWarehouseTransactionLock(input.warehouseId)) {
+      return { record: null, error: 'Kho đang khóa giao dịch để kiểm kê.' }
+    }
     const id = Math.max(0, ...get().slips.map((slip) => slip.id)) + 1
     const totals = calculateTotals(input.lines, input.vatRate)
     const stockReserved = getExportShortages(input.lines, input.warehouseId).length === 0
@@ -339,9 +344,13 @@ export const useExportStore = create<ExportStore>((set, get) => ({
       cancelledAt: null,
     }
     set((state) => ({ slips: [slip, ...state.slips] }))
-    return slip
+    return { record: slip, error: null }
   },
   update: (id, input) => {
+    const current = get().slips.find((slip) => slip.id === id)
+    if ((current && getWarehouseTransactionLock(current.warehouseId)) || getWarehouseTransactionLock(input.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
     const totals = calculateTotals(input.lines, input.vatRate)
     set((state) => ({
       slips: state.slips.map((slip) =>
@@ -361,10 +370,23 @@ export const useExportStore = create<ExportStore>((set, get) => ({
           : slip,
       ),
     }))
+    return null
   },
   setStatus: (id, status) => {
     const slip = get().slips.find((item) => item.id === id)
     if (!slip) return 'Không tìm thấy phiếu xuất.'
+    if (['CONFIRMED', 'EXPORTED'].includes(status) && getWarehouseTransactionLock(slip.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
+    if (status === 'CANCELLED' && slip.status === 'CONFIRMED' && getWarehouseTransactionLock(slip.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
+    if (status === 'CANCELLED' && slip.status === 'EXPORTED') {
+      return 'Không thể hủy phiếu xuất đã xuất kho.'
+    }
+    if (status === 'CANCELLED' && slip.paidAmount > 0) {
+      return 'Không thể hủy phiếu xuất đã có thanh toán.'
+    }
     if (status === 'CONFIRMED' && getExportShortages(slip.lines, slip.warehouseId, id).length > 0) {
       return 'Kho xuất không còn đủ tồn khả dụng vì hàng đã được giữ cho phiếu khác.'
     }
@@ -421,9 +443,9 @@ export const exportProducts: {
   hasSerial: Boolean(product.hasSerial),
   defaultPrice: Number(product.defaultPriceOut),
   availableByWarehouse: {
-    1: Number(product.stockAvailable),
-    2: Number(product.stockAvailable) + 4,
-    3: Math.max(0, Number(product.stockAvailable) - 3),
+    1: stockAt(product.id, 1),
+    2: stockAt(product.id, 2),
+    3: stockAt(product.id, 3),
   },
 }))
 
