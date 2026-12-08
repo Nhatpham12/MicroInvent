@@ -1,4 +1,4 @@
-# procurement-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 02/12/2026 – bản cuối W10 (T54).
+# procurement-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 08/12/2026 – bản cuối (T54).
 # Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/procurement (qua gateway), đổi servers về gateway.
 # Phụ trách: Quân.
 openapi: 3.1.0
@@ -341,6 +341,9 @@ components:
           type: number
         paymentStatus:
           type: string
+        createdAt:
+          type: string
+          format: date-time
     Line:
       type: object
       properties:

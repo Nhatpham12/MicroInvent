@@ -1,7 +1,6 @@
-# rental-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 26/11/2026.
-# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
-# Hiện có: cho thuê / cho mượn /api/v1/rentals (T41 – Quân). Lập phiếu = xuất hàng ngay; trả hàng một phần,
-# tại kho bất kỳ; phạt khi quá hạn ≥ 10 ngày (RENT_PENALTY_GRACE_DAYS), trừ vào cọc còn lại.
+# rental-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 08/12/2026 – bản cuối (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/rental (qua gateway), đổi servers về gateway.
+# Phụ trách: Quân.
 openapi: 3.1.0
 info:
   title: MicroInvent – rental-service
@@ -26,16 +25,16 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponseRentalResponse'
     put:
       tags:
       - Thuê / mượn
-      summary: "Sửa / gia hạn: hạn trả, tiền cọc, ghi chú (phiếu còn mở)"
+      summary: 'Sửa / gia hạn: hạn trả, tiền cọc, ghi chú (phiếu còn mở)'
       operationId: update
       parameters:
       - name: id
@@ -48,21 +47,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RentalUpdateRequest"
+              $ref: '#/components/schemas/RentalUpdateRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponseRentalResponse'
   /api/v1/rentals:
     get:
       tags:
       - Thuê / mượn
-      summary: "Danh sách phiếu thuê / mượn (lọc loại, trạng thái, kho, khách, quá\
-        \ hạn, ngày tạo)"
+      summary: Danh sách phiếu thuê / mượn (lọc loại, trạng thái, kho, khách, quá hạn, ngày tạo)
       operationId: list
       parameters:
       - name: type
@@ -133,37 +131,35 @@ paths:
         schema:
           type: string
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseRentalResponse'
     post:
       tags:
       - Thuê / mượn
-      summary: Lập phiếu thuê / mượn – xuất hàng ngay (trừ tồn khả dụng kho xuất);
-        PCT- / PCM-
+      summary: Lập phiếu thuê / mượn – xuất hàng ngay (trừ tồn khả dụng kho xuất); PCT- / PCM-
       operationId: create
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RentalRequest"
+              $ref: '#/components/schemas/RentalRequest'
         required: true
       responses:
-        "201":
+        '201':
           description: Created
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponseRentalResponse'
   /api/v1/rentals/{id}/returns:
     post:
       tags:
       - Thuê / mượn
-      summary: "Trả hàng (một phần, tại kho bất kỳ – 8.5#7); quá hạn ≥ 10 ngày tí\
-        nh phạt, trừ cọc; PTH-"
+      summary: Trả hàng (một phần, tại kho bất kỳ – 8.5#7); quá hạn ≥ 10 ngày tính phạt, trừ cọc; PTH-
       operationId: returnItems
       parameters:
       - name: id
@@ -176,15 +172,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RentalReturnRequest"
+              $ref: '#/components/schemas/RentalReturnRequest'
         required: true
       responses:
-        "201":
+        '201':
           description: Created
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponseRentalResponse'
   /api/v1/rentals/{id}/cancel:
     post:
       tags:
@@ -199,30 +195,123 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponseRentalResponse'
+  /internal/rentals/report:
+    get:
+      tags:
+      - Internal – báo cáo cho thuê
+      summary: 'Hợp đồng thuê / mượn (không tính đã hủy) kèm dòng hàng, tình trạng trả và tiền chưa thu. warehouseIds = kho
+        xuất trong phạm vi người xem (bỏ trống = mọi kho); from / to lọc theo ngày bắt đầu; returnedFrom: hợp đồng đã trả
+        hết chỉ lấy nếu bắt đầu từ ngày này (hợp đồng còn mở luôn lấy). Mọi điều kiện lọc chạy trong SQL trước LIMIT'
+      operationId: report
+      parameters:
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: rentalType
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - RETURNED
+          - NOT_RETURNED
+          - OVERDUE
+      - name: unpaidOnly
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: returnedFrom
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 1000
+          maximum: 5000
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListContract'
+  /internal/alerts:
+    get:
+      tags:
+      - Internal – cảnh báo
+      summary: Hợp đồng thuê / mượn sắp hết hạn hoặc quá hạn chưa trả
+      operationId: alerts
+      parameters:
+      - name: dueWarningDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 7
+          maximum: 365
+          minimum: 0
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListAlertCandidate'
   /health:
     get:
       tags:
       - health-controller
       operationId: health
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseMapStringObject"
+                $ref: '#/components/schemas/ApiResponseMapStringObject'
   /api/v1/rentals/due-soon:
     get:
       tags:
       - Thuê / mượn
-      summary: "Phiếu sắp hết hạn (còn ≤ days ngày, mặc định 7) hoặc đã quá hạn –\
-        \ sắp theo hạn trả"
+      summary: Phiếu sắp hết hạn (còn ≤ days ngày, mặc định 7) hoặc đã quá hạn – sắp theo hạn trả
       operationId: dueSoon
       parameters:
       - name: days
@@ -257,12 +346,12 @@ paths:
         schema:
           type: string
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseRentalResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseRentalResponse'
 components:
   schemas:
     RentalUpdateRequest:
@@ -292,10 +381,10 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/RentalResponse"
+          $ref: '#/components/schemas/RentalResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     RentalItemView:
       type: object
       properties:
@@ -402,11 +491,11 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/RentalItemView"
+            $ref: '#/components/schemas/RentalItemView'
         returns:
           type: array
           items:
-            $ref: "#/components/schemas/RentalReturnView"
+            $ref: '#/components/schemas/RentalReturnView'
     RentalReturnLineView:
       type: object
       properties:
@@ -457,7 +546,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/RentalReturnLineView"
+            $ref: '#/components/schemas/RentalReturnLineView'
     RentalLine:
       type: object
       properties:
@@ -509,7 +598,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/RentalLine"
+            $ref: '#/components/schemas/RentalLine'
           maxItems: 200
           minItems: 0
       required:
@@ -527,7 +616,6 @@ components:
         returnDate:
           type: string
           format: date
-          description: "Mặc định hôm nay. Ngày trước hôm nay (nhập bù chứng từ): chỉ MANAGER (403), bắt buộc note, lùi tối đa RENT_MAX_BACKDATE_DAYS (7) ngày (400)."
         note:
           type: string
           maxLength: 2000
@@ -535,7 +623,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ReturnLine"
+            $ref: '#/components/schemas/ReturnLine'
           minItems: 1
       required:
       - items
@@ -563,6 +651,123 @@ components:
       required:
       - qty
       - rentalItemId
+    ApiResponseListContract:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contract'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    Contract:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        code:
+          type: string
+        rentalType:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        customerName:
+          type: string
+        startDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        status:
+          type: string
+        state:
+          type: string
+          enum:
+          - RETURNED
+          - NOT_RETURNED
+          - OVERDUE
+        overdueDays:
+          type: integer
+          format: int64
+        depositAmount:
+          type: number
+        totalRent:
+          type: number
+        penaltyAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        paymentStatus:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+    Item:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int32
+        productCode:
+          type: string
+        productName:
+          type: string
+        qty:
+          type: integer
+          format: int32
+        returnedQty:
+          type: integer
+          format: int32
+        dailyRate:
+          type: number
+    AlertCandidate:
+      type: object
+      properties:
+        type:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        refType:
+          type: string
+        refId:
+          type: integer
+          format: int32
+        productId:
+          type: integer
+          format: int32
+        title:
+          type: string
+        message:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+    ApiResponseListAlertCandidate:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertCandidate'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
     ApiResponseMapStringObject:
       type: object
       properties:
@@ -573,24 +778,24 @@ components:
           additionalProperties: {}
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ApiResponsePageResponseRentalResponse:
       type: object
       properties:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseRentalResponse"
+          $ref: '#/components/schemas/PageResponseRentalResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     PageResponseRentalResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/RentalResponse"
+            $ref: '#/components/schemas/RentalResponse'
         page:
           type: integer
           format: int32
