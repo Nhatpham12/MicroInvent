@@ -332,6 +332,33 @@ class StocktakeIntegrationTest {
     }
 
     @Test
+    void surplusInWarehouseWithoutCostUsesCostElsewhereThenCatalogPrice() {
+        int stockedElsewhere = PRODUCT.getAndIncrement();
+        int neverImported = PRODUCT.getAndIncrement();
+        Integer other = warehouse("KK" + REF.getAndIncrement()).getId();
+        stock.receive(new StockReceiveRequest(other, StockMovement.RefType.RECEIPT, REF.getAndIncrement(), 1,
+                List.of(new StockReceiveRequest.Line(stockedElsewhere, 10, null, new BigDecimal("120"), null, null))));
+
+        StocktakeView s = stocktakes.create(new StocktakeRequest(wh, List.of(stockedElsewhere, neverImported), false,
+                null));
+        stocktakes.updateItems(s.id(), new StocktakeItemsRequest(List.of(
+                new StocktakeItemsRequest.Line(stockedElsewhere, 2, null, null),
+                new StocktakeItemsRequest.Line(neverImported, 3, null, null))));
+        stocktakes.submit(s.id());
+        stocktakes.approve(s.id());
+
+        // kho khác có giá vốn 120 → dùng 120; chưa kho nào có → giá nhập mặc định catalog 50
+        assertThat(bal(stockedElsewhere).getAvgCost()).isEqualByComparingTo("120");
+        assertThat(bal(neverImported).getAvgCost()).isEqualByComparingTo("50");
+        assertThat(adjustments(s.id())).extracting(StockMovement::getUnitCost)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("120"), new BigDecimal("50"));
+        // lần nhập sau tính bình quân với giá vừa ghi, không bị kéo về 0: (2×120 + 10×100) / 12
+        receive(stockedElsewhere, 10, null, "100");
+        assertThat(bal(stockedElsewhere).getAvgCost()).isEqualByComparingTo("103.33");
+    }
+
+    @Test
     void cancelUnlocksWarehouseWithoutChangingStock() {
         int plain = PRODUCT.getAndIncrement();
         receive(plain, 4, null, "100");
@@ -497,7 +524,8 @@ class StocktakeIntegrationTest {
                 continue;
             }
             list.addObject().put("id", id).put("code", "SP" + id).put("name", "Sản phẩm " + id).put("unit", "cái")
-                    .put("hasSerial", serialProducts.contains(id)).put("deleted", false);
+                    .put("hasSerial", serialProducts.contains(id)).put("defaultPriceIn", new BigDecimal("50.00"))
+                    .put("deleted", false);
         }
         return root;
     }

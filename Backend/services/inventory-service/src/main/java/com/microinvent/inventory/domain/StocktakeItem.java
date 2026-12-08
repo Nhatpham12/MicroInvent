@@ -39,7 +39,10 @@ public class StocktakeItem {
     @Column(name = "product_id", nullable = false)
     private Integer productId;
 
-    /** code / name / unit từ catalog lúc lập phiếu; null nếu catalog không còn sản phẩm. */
+    /**
+     * code / name / unit (và defaultPriceIn nếu catalog có – giá hàng thừa khi kho chưa có giá vốn) từ catalog lúc lập
+     * phiếu; null nếu catalog không còn sản phẩm.
+     */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "product_snapshot")
     private Map<String, Object> productSnapshot;

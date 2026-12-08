@@ -1600,7 +1600,7 @@ components:
             properties:
               id: { type: integer }
               productId: { type: integer }
-              productSnapshot: { type: object, nullable: true, description: 'code, name, unit lúc lập phiếu' }
+              productSnapshot: { type: object, nullable: true, description: 'code, name, unit (và defaultPriceIn nếu catalog có) lúc lập phiếu' }
               hasSerial: { type: boolean }
               systemQty: { type: integer, description: 'Tồn thực lúc lập phiếu, ghi lại theo tồn lúc đếm (countedAt)' }
               countedAt: { type: string, format: date-time, nullable: true }
