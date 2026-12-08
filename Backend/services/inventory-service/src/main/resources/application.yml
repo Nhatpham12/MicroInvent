@@ -23,6 +23,10 @@ spring:
           inventorySettingsClient:
             connect-timeout: 2000
             read-timeout: 3000
+          # Ngưỡng tồn chung (catalog) cho /stocks/low và quét cảnh báo: catalog chậm thì báo lỗi nhanh.
+          inventoryCatalogMinStock:
+            connect-timeout: 2000
+            read-timeout: 3000
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}

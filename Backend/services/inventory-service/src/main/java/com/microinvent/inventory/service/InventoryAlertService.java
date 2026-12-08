@@ -2,7 +2,6 @@ package com.microinvent.inventory.service;
 
 import com.microinvent.common.alert.AlertCandidate;
 import com.microinvent.inventory.repository.ReportSourceDao;
-import com.microinvent.inventory.repository.StockBalanceRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -11,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -27,12 +27,12 @@ public class InventoryAlertService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
     private static final String P = AlertCandidate.PRODUCT_PLACEHOLDER;
 
-    private final StockBalanceRepository balances;
+    private final MinStockService minStock;
     private final ReportSourceDao dao;
     private final Clock clock;
 
-    public InventoryAlertService(StockBalanceRepository balances, ReportSourceDao dao, Clock clock) {
-        this.balances = balances;
+    public InventoryAlertService(MinStockService minStock, ReportSourceDao dao, Clock clock) {
+        this.minStock = minStock;
         this.dao = dao;
         this.clock = clock;
     }
@@ -42,19 +42,23 @@ public class InventoryAlertService {
      * @param transferOverdueDays phiếu đang chuyển không có ngày dự kiến, đi quá số ngày này là quá hạn
      * @param pendingHours        phiếu chờ duyệt quá số giờ này thì nhắc người duyệt
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<AlertCandidate> collect(int holdWithinHours, int transferOverdueDays, int pendingHours) {
+        // Gọi catalog trước, ngoài transaction (không giữ connection). catalog lỗi → 503: report-service bỏ qua
+        // nguồn inventory lượt này và giữ nguyên alert_states, không coi LOW_STOCK theo ngưỡng chung là đã hết.
+        MinStockService.Thresholds thresholds = minStock.requiredThresholds();
         Map<Integer, String> wh = dao.warehouseCodes();
         List<AlertCandidate> out = new ArrayList<>();
-        // findBelowMin dùng "IN (:ids)": danh sách rỗng lỗi cú pháp nên truyền một id giả khi lấy mọi kho
         Set<Integer> active = dao.activeWarehouseIds();
-        for (StockBalanceRepository.BelowMinRow r : balances.findBelowMin(true, List.of(-1))) {
-            if (!active.contains(r.getWarehouseId())) {
+        for (MinStockService.LowStockRow r : minStock.belowMin(true, List.of(), thresholds)) {
+            if (!active.contains(r.warehouseId())) {
                 continue; // kho tạm ngưng / đã đóng
             }
-            out.add(new AlertCandidate("LOW_STOCK", r.getWarehouseId(), "PRODUCT", r.getProductId(),
-                    r.getProductId(), "Tồn dưới ngưỡng: " + P + " tại kho " + wh.get(r.getWarehouseId()),
-                    "Khả dụng " + r.getAvailable() + ", ngưỡng tối thiểu " + r.getMinStock() + ". Cần nhập thêm "
-                            + (r.getMinStock() - r.getAvailable()) + ".",
+            out.add(new AlertCandidate("LOW_STOCK", r.warehouseId(), "PRODUCT", r.productId(), r.productId(),
+                    "Tồn dưới ngưỡng: " + P + " tại kho " + wh.get(r.warehouseId()),
+                    "Khả dụng " + r.available() + ", ngưỡng tối thiểu " + r.minStock()
+                            + (r.general() ? " (ngưỡng chung của sản phẩm)" : "") + ". Cần nhập thêm " + r.shortage()
+                            + ".",
                     STOCK_ROLES));
         }
         for (ReportSourceDao.HoldRow h : dao.expiringHolds(LocalDateTime.now(clock), holdWithinHours)) {

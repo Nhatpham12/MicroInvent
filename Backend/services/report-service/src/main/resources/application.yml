@@ -87,3 +87,26 @@ microinvent:
     page-size: 500
     max-pages: 20
     snapshot-cron: "0 55 * * * *"   # phút 55 mỗi giờ; bản 23:55 là tồn cuối ngày
+  export:
+    # T46: job xuất báo cáo Excel / PDF (#74–76). Nhiều instance → dir phải là volume dùng chung.
+    dir: ${EXPORT_DIR:./data/exports}
+    retention: 24h             # file tự xóa sau 24 giờ
+    stale-after: 30m           # job QUEUED/RUNNING quá 30 phút (restart giữa chừng) → FAILED
+    max-active-per-user: 3
+    threads: 2
+    queue-capacity: 20
+    pdf-max-rows: 5000         # PDF in tối đa 5000 dòng / bảng, cần đủ thì xuất Excel
+    cleanup-interval: 15m
+  backup:
+    # T46 / SRS 8.2: mysqldump các DB <service>_<tenant>, nén .sql.gz; tự động 02:00 hằng ngày + thủ công (#72)
+    enabled: ${BACKUP_ENABLED:true}
+    cron: ${BACKUP_CRON:0 0 2 * * *}
+    dir: ${BACKUP_DIR:./data/backups}
+    command: ${MYSQLDUMP_PATH:mysqldump}
+    host: ${DB_HOST:localhost}
+    port: ${DB_PORT:3306}
+    username: ${BACKUP_DB_USERNAME:${DB_USERNAME:root}}
+    password: ${BACKUP_DB_PASSWORD:${DB_PASSWORD:root}}
+    retention-days: ${BACKUP_RETENTION_DAYS:14}
+    timeout: 30m
+    extra-args: ${MYSQLDUMP_EXTRA_ARGS:}

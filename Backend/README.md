@@ -113,6 +113,10 @@ mvnw.cmd -pl services/catalog-service spring-boot:run
 
 Hoặc chạy cả hệ thống: `docker compose up -d --build`.
 
+report-service (W8): file xuất báo cáo lưu ở `EXPORT_DIR`, backup ở `BACKUP_DIR` (mặc định `./data/...`). Chạy bằng
+`mvnw` trên Windows thì backup cần `mysqldump` trong PATH (cài MySQL) hoặc đặt `MYSQLDUMP_PATH`; chạy bằng docker
+compose thì image đã có sẵn và file backup nằm ở `Backend/backups/`. Chi tiết API: `Docs/api/export-backup-audit.md`.
+
 Build & test: `mvnw.cmd clean verify` (test context của các service DB sẽ thêm bằng Testcontainers).
 Nên luôn có `clean` khi đóng gói jar để chạy: build tăng dần đôi khi giữ lại bản common-lib cũ bên trong jar Spring Boot.
 

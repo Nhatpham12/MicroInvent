@@ -70,7 +70,7 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
 
     /**
      * Sản phẩm dưới ngưỡng riêng theo kho (product_warehouse_settings). Có ngưỡng mà chưa từng nhập → khả dụng 0.
-     * Ngưỡng chung products.min_stock ở catalog-service – chưa tính (cần Feign).
+     * Ngưỡng chung products.min_stock (catalog-service) xét ở MinStockService.
      */
     @Query(value = """
             SELECT s.product_id AS productId, s.warehouse_id AS warehouseId, s.min_stock AS minStock,
@@ -82,6 +82,27 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
             ORDER BY s.warehouse_id, s.product_id
             """, nativeQuery = true)
     List<BelowMinRow> findBelowMin(boolean allWarehouses, Collection<Integer> ids);
+
+    /** Khả dụng của các dòng tồn chưa đặt ngưỡng riêng theo kho, cho danh sách sản phẩm có ngưỡng chung. */
+    @Query(value = """
+            SELECT b.product_id AS productId, b.warehouse_id AS warehouseId,
+                   b.qty_on_hand - b.qty_hold - b.qty_damaged AS available
+            FROM stock_balances b
+            LEFT JOIN product_warehouse_settings s ON s.product_id = b.product_id AND s.warehouse_id = b.warehouse_id
+            WHERE s.product_id IS NULL AND b.product_id IN (:productIds)
+              AND (:allWarehouses = TRUE OR b.warehouse_id IN (:ids))
+            ORDER BY b.warehouse_id, b.product_id
+            """, nativeQuery = true)
+    List<AvailableRow> findAvailableWithoutSetting(boolean allWarehouses, Collection<Integer> ids,
+            Collection<Integer> productIds);
+
+    interface AvailableRow {
+        Integer getProductId();
+
+        Integer getWarehouseId();
+
+        Integer getAvailable();
+    }
 
     interface BelowMinRow {
         Integer getProductId();

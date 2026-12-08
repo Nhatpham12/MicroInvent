@@ -106,6 +106,27 @@ class DebtServiceTest {
     }
 
     @Test
+    void receivableSummaryTotalsTopCustomersAndOverdueSlips() {
+        when(documents.unpaidSaleSlips(List.of(1, 2), null, null)).thenReturn(List.of(
+                slip(1, 1, "An", LocalDate.of(2026, 10, 10), null, "500000", "100000", "0"),
+                slip(2, 1, "An", LocalDate.of(2026, 11, 25), null, "300000", "0", "100000"),
+                slip(3, 2, "Bình", LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 30), "2000000", "0", "0")));
+
+        DebtService.ReceivableSummary s = service.receivableSummary(List.of(1, 2), null, 1);
+
+        assertThat(s.overdueDays()).isEqualTo(30);
+        assertThat(s.customerCount()).isEqualTo(2);
+        assertThat(s.slipCount()).isEqualTo(3);
+        assertThat(s.outstanding()).isEqualByComparingTo("2700000");
+        assertThat(s.netOutstanding()).isEqualByComparingTo("2600000");
+        assertThat(s.overdueAmount()).isEqualByComparingTo("400000");
+        assertThat(s.overdueSlipCount()).isEqualTo(1);
+        assertThat(s.overdueCustomerCount()).isEqualTo(1);
+        assertThat(s.topCustomers()).extracting(CustomerDebtResponse::customerId).containsExactly(2);
+        assertThat(s.overdueSlips()).extracting(OverdueDebtResponse::slipId).containsExactly(1);
+    }
+
+    @Test
     void overdueUsesDueDateOrThirtyDaysFromExport() {
         when(documents.unpaidSaleSlips(isNull(), isNull(), isNull())).thenReturn(List.of(
                 slip(1, 1, "An", LocalDate.of(2026, 10, 29), null, "100", "0", "0"),   // đúng 30 ngày → quá hạn

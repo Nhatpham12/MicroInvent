@@ -10,7 +10,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Hàng đợi read model báo cáo (T36): {@value #QUEUE} nhận export.exported và receipt.confirmed; tin lỗi dữ liệu vào
+ * Hàng đợi read model báo cáo (T36, W7): {@value #QUEUE} nhận export.exported, receipt.confirmed, rental.returned,
+ * return.completed; tin lỗi dữ liệu vào
  * {@value #DLQ}.
  */
 @Configuration
@@ -37,5 +38,15 @@ public class ReadModelQueueConfig {
     @Bean
     public Binding readModelReceiptBinding(Queue readModelQueue, TopicExchange eventsExchange) {
         return BindingBuilder.bind(readModelQueue).to(eventsExchange).with(EventTypes.RECEIPT_CONFIRMED);
+    }
+
+    @Bean
+    public Binding readModelRentalReturnBinding(Queue readModelQueue, TopicExchange eventsExchange) {
+        return BindingBuilder.bind(readModelQueue).to(eventsExchange).with(EventTypes.RENTAL_RETURNED);
+    }
+
+    @Bean
+    public Binding readModelSalesReturnBinding(Queue readModelQueue, TopicExchange eventsExchange) {
+        return BindingBuilder.bind(readModelQueue).to(eventsExchange).with(EventTypes.RETURN_COMPLETED);
     }
 }

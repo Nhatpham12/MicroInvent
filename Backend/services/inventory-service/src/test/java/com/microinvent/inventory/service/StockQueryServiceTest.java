@@ -52,7 +52,8 @@ class StockQueryServiceTest {
         balances = mock(StockBalanceRepository.class);
         items = mock(StockItemRepository.class);
         movements = mock(StockMovementRepository.class);
-        service = new StockQueryService(warehouses, balances, items, movements);
+        service = new StockQueryService(warehouses, balances, items, movements,
+                new MinStockService(balances, () -> null));
         Warehouse w = new Warehouse();
         w.setId(1);
         w.setName("Kho HN01");
@@ -155,8 +156,11 @@ class StockQueryServiceTest {
         when(row.getAvailable()).thenReturn(7);
         when(balances.findBelowMin(eq(true), any())).thenReturn(List.of(row));
 
-        assertThat(service.lowStock(null)).singleElement()
+        StockQueryService.LowStockResult res = service.lowStock(null);
+        assertThat(res.items()).singleElement()
                 .satisfies(l -> assertThat(List.of(l.available(), l.minStock(), l.shortage())).containsExactly(7, 20, 13));
+        // catalog (giả) trả rỗng → báo FE thiếu ngưỡng chung
+        assertThat(res.generalThresholdUnavailable()).isTrue();
     }
 
     @Test
