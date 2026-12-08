@@ -176,8 +176,15 @@ services:
       context: .
       args:
         MODULE: services/report-service
+        APT_PACKAGES: mysql-client   # mysqldump cho backup (T46)
     image: microinvent/report-service
     env_file: .env
+    environment:
+      EXPORT_DIR: /data/exports
+      BACKUP_DIR: /data/backups
+    volumes:
+      - report-exports:/data/exports
+      - ./backups:/data/backups      # file backup .sql.gz nằm ngay trong Backend/backups trên máy
     depends_on:
       mysql:
         condition: service_healthy
@@ -217,3 +224,4 @@ services:
 volumes:
   mysql-data:
   catalog-images:
+  report-exports:

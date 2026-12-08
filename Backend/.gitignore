@@ -39,3 +39,6 @@ uploads/
 
 ### Ảnh sản phẩm khi chạy local (catalog-service, microinvent.catalog.image-dir) ###
 data/product-images/
+data/exports/
+data/backups/
+backups/
