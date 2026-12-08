@@ -1,5 +1,6 @@
-# identity-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 28/11/2026.
-# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
+# identity-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 08/12/2026 – bản cuối (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/identity (qua gateway), đổi servers về gateway.
+# Phụ trách: Nhật.
 openapi: 3.1.0
 info:
   title: MicroInvent – identity-service
@@ -150,6 +151,25 @@ paths:
             '*/*':
               schema:
                 $ref: '#/components/schemas/ApiResponseVoid'
+  /internal/users/names:
+    post:
+      tags:
+      - Internal
+      summary: Tên người dùng theo danh sách id (tối đa 500, kể cả tài khoản đã khóa)
+      operationId: names
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserIdsRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListUserName'
   /api/v1/users:
     get:
       tags:
@@ -439,8 +459,8 @@ paths:
     get:
       tags:
       - Internal
-      summary: 'Toàn bộ cấu hình dạng { key: value } (vd sales đọc DEBT_OVERDUE_DAYS)'
-      operationId: allSettingsInternal
+      summary: 'Toàn bộ cấu hình dạng { key: value }'
+      operationId: all
       responses:
         '200':
           description: OK
@@ -508,19 +528,6 @@ paths:
                 $ref: '#/components/schemas/ApiResponseMeResponse'
 components:
   schemas:
-    ApiResponseMapStringString:
-      type: object
-      properties:
-        success:
-          type: boolean
-        data:
-          type: object
-          additionalProperties:
-            type: string
-        meta:
-          type: object
-        error:
-          $ref: '#/components/schemas/ApiError'
     UpdateUserRequest:
       type: object
       properties:
@@ -751,6 +758,40 @@ components:
         meta: {}
         error:
           $ref: '#/components/schemas/ApiError'
+    UserIdsRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+            format: int32
+          maxItems: 500
+          minItems: 0
+      required:
+      - ids
+    ApiResponseListUserName:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserName'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    UserName:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int32
+        username:
+          type: string
+        fullName:
+          type: string
     CreateUserRequest:
       type: object
       properties:
@@ -980,6 +1021,18 @@ components:
           type: boolean
         canWrite:
           type: boolean
+    ApiResponseMapStringString:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          additionalProperties:
+            type: string
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
     ApiResponseMapStringObject:
       type: object
       properties:

@@ -34,6 +34,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 class PasswordServiceTest {
 
+    private final IdentityAudit audit = mock(IdentityAudit.class);
+
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-12T02:00:00Z"),
             ZoneId.of("Asia/Ho_Chi_Minh"));
     private static final LocalDateTime NOW = LocalDateTime.now(CLOCK);
@@ -54,7 +56,7 @@ class PasswordServiceTest {
         otps = mock(PasswordOtpRepository.class);
         refreshTokens = mock(RefreshTokenRepository.class);
         events = mock(ApplicationEventPublisher.class);
-        service = new PasswordService(users, otps, refreshTokens, ENCODER, events, CLOCK);
+        service = new PasswordService(users, otps, refreshTokens, ENCODER, events, CLOCK, audit);
 
         user = new User();
         user.setId(7);
@@ -122,7 +124,7 @@ class PasswordServiceTest {
     void unknownAndKnownEmailBothRunBcryptOnce() {
         PasswordEncoder counting = mock(PasswordEncoder.class);
         when(counting.encode(any())).thenReturn("hash");
-        PasswordService s = new PasswordService(users, otps, refreshTokens, counting, events, CLOCK);
+        PasswordService s = new PasswordService(users, otps, refreshTokens, counting, events, CLOCK, audit);
 
         s.forgotPassword("khong-ton-tai@x.vn");
         verify(counting, times(1)).encode(any());

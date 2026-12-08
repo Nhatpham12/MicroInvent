@@ -1,5 +1,6 @@
-# catalog-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 20/11/2026.
-# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
+# catalog-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 08/12/2026 – bản cuối (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/catalog (qua gateway), đổi servers về gateway.
+# Phụ trách: Nhật.
 openapi: 3.1.0
 info:
   title: MicroInvent – catalog-service
@@ -579,6 +580,19 @@ paths:
             '*/*':
               schema:
                 $ref: '#/components/schemas/ApiResponseCustomerResponse'
+  /internal/products/min-stock:
+    get:
+      tags:
+      - Nội bộ – catalog
+      summary: Ngưỡng tồn tối thiểu chung của các sản phẩm đang kinh doanh (min_stock > 0)
+      operationId: minStock
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseListMinStock'
   /health:
     get:
       tags:
@@ -1200,6 +1214,27 @@ components:
           type: integer
           format: int32
         updated:
+          type: integer
+          format: int32
+    ApiResponseListMinStock:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MinStock'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    MinStock:
+      type: object
+      properties:
+        productId:
+          type: integer
+          format: int32
+        minStock:
           type: integer
           format: int32
     ApiResponseMapStringObject:

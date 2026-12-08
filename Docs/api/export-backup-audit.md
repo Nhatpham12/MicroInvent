@@ -67,3 +67,7 @@ thành `FAILED`.
 - ADMIN (xem toàn hệ thống) thấy mọi dòng, kể cả không gắn kho (đăng nhập, danh mục). MANAGER chỉ thấy dòng của kho
   được gán.
 - report-service tự ghi nhật ký `EXPORT / REPORT_EXPORT` (ai xuất báo cáo gì) và `BACKUP / BACKUP` (ai bấm backup).
+- W10: identity-service ghi `LOGIN`, `LOCK`, `LOGOUT`, `CREATE/UPDATE/DISABLE/ENABLE/UNLOCK/ASSIGN_WAREHOUSES`,
+  `CHANGE_PASSWORD/RESET_PASSWORD/ADMIN_RESET_PASSWORD` (entity `USER`), `UPDATE` (entity `SYSTEM_SETTING`);
+  sales-service ghi `PAYMENT_IN/PAYMENT_OUT` (entity `PAYMENT`, có kho của chứng từ). Bảng đầy đủ:
+  `Docs/uat/huong-dan-uat.md` mục 3.

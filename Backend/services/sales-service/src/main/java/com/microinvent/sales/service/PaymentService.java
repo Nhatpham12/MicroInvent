@@ -61,17 +61,19 @@ public class PaymentService {
     private final ReceiptPaymentSync receiptSync;
     private final TransactionOperations tx;
     private final Clock clock;
+    private final PaymentAudit audit;
 
     @Autowired
     public PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement,
-            ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, PlatformTransactionManager txManager) {
+            ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, PlatformTransactionManager txManager,
+            PaymentAudit audit) {
         this(payments, documents, procurement, receiptLocks, receiptSync, new TransactionTemplate(txManager),
-                Clock.system(SalesTime.ZONE));
+                Clock.system(SalesTime.ZONE), audit);
     }
 
     PaymentService(PaymentRepository payments, SalesDocumentDao documents, ProcurementClient procurement,
             ReceiptPaymentSyncDao receiptLocks, ReceiptPaymentSync receiptSync, TransactionOperations tx,
-            Clock clock) {
+            Clock clock, PaymentAudit audit) {
         this.payments = payments;
         this.documents = documents;
         this.procurement = procurement;
@@ -79,6 +81,7 @@ public class PaymentService {
         this.receiptSync = receiptSync;
         this.tx = tx;
         this.clock = clock;
+        this.audit = audit;
     }
 
     public PaymentResult create(PaymentRequest req) {
@@ -176,6 +179,7 @@ public class PaymentService {
                     + slip.cashPaid().toPlainString() + "); phần trừ cọc thì trả lại vào cọc (method DEPOSIT_DEDUCT)");
         }
         Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
+        audit.recordCreated(p, slip.code(), slip.warehouseId());
         BigDecimal paid = slip.paidAmount().add(p.signedFor(Payment.Direction.IN));
         String status = paymentStatus(slip.totalAmount(), paid, slip.returnedCredit());
         documents.updateSlipPayment(slip.id(), paid, status);
@@ -232,6 +236,7 @@ public class PaymentService {
                 throw invalid("amount", "Số tiền NCC hoàn vượt số đã trả (" + paidSoFar.toPlainString() + ")");
             }
             Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
+            audit.recordCreated(p, receipt.code(), receipt.warehouseId());
             receiptLocks.bumpVersion(receipt.id(), version);
             BigDecimal paid = paidSoFar.add(p.signedFor(Payment.Direction.OUT));
             return new PaymentResult(PaymentResponse.of(p), receiptDocument(receipt, paid));

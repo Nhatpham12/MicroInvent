@@ -16,6 +16,17 @@ const actionLabels: Record<string, string> = {
   EXPORT: 'Xuất',
   CANCEL: 'Hủy',
   BACKUP: 'Backup',
+  LOGOUT: 'Đăng xuất',
+  LOCK: 'Khóa tạm (sai mật khẩu)',
+  UNLOCK: 'Mở khóa',
+  DISABLE: 'Vô hiệu hóa',
+  ENABLE: 'Kích hoạt',
+  ASSIGN_WAREHOUSES: 'Gán kho',
+  CHANGE_PASSWORD: 'Đổi mật khẩu',
+  RESET_PASSWORD: 'Đặt lại mật khẩu (OTP)',
+  ADMIN_RESET_PASSWORD: 'Admin đặt lại mật khẩu',
+  PAYMENT_IN: 'Thu tiền',
+  PAYMENT_OUT: 'Chi / hoàn tiền',
 }
 
 const entityLabels: Record<string, string> = {
@@ -29,6 +40,8 @@ const entityLabels: Record<string, string> = {
   EXPORT_SLIP: 'Phiếu xuất',
   REPORT_EXPORT: 'File báo cáo',
   BACKUP: 'Bản backup',
+  SYSTEM_SETTING: 'Cấu hình hệ thống',
+  PAYMENT: 'Thanh toán',
 }
 
 function formatTime(value: string) {
