@@ -190,6 +190,7 @@ public class ExportSlipService {
         ExportSlip s = lock(id);
         requireNotExported(s, "sửa");
         requireUnpaid(s, "sửa");
+        requireNotExchange(s, "sửa");
         checkAccess(req.warehouseId());
         boolean wasReserved = s.isStockReserved();
         InventoryClient.ReserveRequest before = reserveRequest(s);
@@ -285,6 +286,7 @@ public class ExportSlipService {
         if (s.getStatus() != ExportSlip.Status.PENDING) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chỉ tách được phiếu đang chờ xác nhận");
         }
+        requireNotExchange(s, "tách");
         Set<Integer> warehouses = new HashSet<>();
         for (SplitRequest.Allocation a : req.allocations()) {
             if (a.warehouseId().equals(s.getWarehouseId())) {
@@ -489,6 +491,7 @@ public class ExportSlipService {
         ExportSlip s = lock(id);
         requireNotExported(s, "hủy");
         requireUnpaid(s, "hủy");
+        requireNotExchange(s, "hủy");
         if (s.isStockReserved()) {
             release(id, "cancel");
         }
@@ -797,6 +800,14 @@ public class ExportSlipService {
         if (s.getStatus() == ExportSlip.Status.EXPORTED || s.getStatus() == ExportSlip.Status.CANCELLED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã " + (s.getStatus() == ExportSlip.Status.EXPORTED
                     ? "xuất" : "hủy") + ", không " + action + " được");
+        }
+    }
+
+    /** Hàng đổi của phiếu đổi / trả còn mở: sửa / tách / hủy qua phiếu đổi / trả, không ở màn phiếu xuất. */
+    private void requireNotExchange(ExportSlip s, String action) {
+        if (slips.countOpenExchange(s.getId()) > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Phiếu là hàng đổi của phiếu đổi / trả chưa hoàn tất, không "
+                    + action + " ở đây được – hãy hủy hoặc hoàn tất phiếu đổi / trả");
         }
     }
 

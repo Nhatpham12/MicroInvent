@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import org.junit.jupiter.api.AfterEach;
@@ -92,7 +93,8 @@ class ExportJobServiceTest {
 
     @Test
     void createQueuesJobThenRunsInRequesterContextAndWritesFile() throws Exception {
-        when(dao.insert(eq("REVENUE"), anyString(), eq("XLSX"), eq(7), eq(NOW))).thenReturn(11L);
+        when(dao.insertIfBelowLimit(eq(3), eq("REVENUE"), anyString(), eq("XLSX"), eq(7), eq(NOW)))
+                .thenReturn(OptionalLong.of(11L));
         when(dao.find(11L)).thenReturn(Optional.of(job(11, "QUEUED", 7, "XLSX")));
         when(dao.markRunning(11L, NOW)).thenReturn(true);
         when(builder.build(eq(ReportExportType.REVENUE), any())).thenAnswer(inv -> {
@@ -124,7 +126,8 @@ class ExportJobServiceTest {
         UserContextHolder.set(STOREKEEPER);
         assertThatThrownBy(() -> service.create(new ExportJobService.CreateRequest("profit", "pdf", null)))
                 .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(ErrorCode.FORBIDDEN);
-        when(dao.insert(anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(1L);
+        when(dao.insertIfBelowLimit(anyInt(), anyString(), anyString(), anyString(), anyInt(), any()))
+                .thenReturn(OptionalLong.of(1L));
         when(dao.find(1L)).thenReturn(Optional.of(job(1, "QUEUED", 8, "PDF")));
         assertThat(service.create(new ExportJobService.CreateRequest("inventory", "pdf", null)).id()).isEqualTo(1);
     }
@@ -137,10 +140,36 @@ class ExportJobServiceTest {
                 Map.of("warehouseIds", List.of(2))))).extracting("code").isEqualTo(ErrorCode.WAREHOUSE_FORBIDDEN);
         assertThatThrownBy(() -> service.create(new ExportJobService.CreateRequest("inventory", "docx", null)))
                 .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
-        when(dao.countActive(7)).thenReturn(3);
+        verify(dao, never()).insertIfBelowLimit(anyInt(), anyString(), anyString(), anyString(), anyInt(), any());
+        when(dao.insertIfBelowLimit(anyInt(), anyString(), anyString(), anyString(), anyInt(), any()))
+                .thenReturn(OptionalLong.empty());
         assertThatThrownBy(() -> service.create(new ExportJobService.CreateRequest("inventory", "xlsx", null)))
                 .extracting("code").isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
-        verify(dao, never()).insert(anyString(), anyString(), anyString(), anyInt(), any());
+        verify(dao).ensureUserLockRow(7);
+    }
+
+    @Test
+    void invalidParamValuesAre400BeforeJobIsCreated() {
+        UserContextHolder.set(new UserContext(1L, "admin", Set.of("ADMIN"), Set.of(), true, null));
+        List<ExportJobService.CreateRequest> bad = List.of(
+                new ExportJobService.CreateRequest("transfers", "xlsx", Map.of("statuses", List.of("FOO"))),
+                new ExportJobService.CreateRequest("transfers", "xlsx", Map.of("overdueDays", 0)),
+                new ExportJobService.CreateRequest("inventory", "xlsx", Map.of("groupBy", "foo")),
+                new ExportJobService.CreateRequest("revenue", "xlsx", Map.of("from", "2026-12-01", "to",
+                        "2026-11-01")),
+                new ExportJobService.CreateRequest("revenue", "xlsx", Map.of("from", "2026-12-31")),
+                new ExportJobService.CreateRequest("profit", "xlsx", Map.of("period", "xx")),
+                new ExportJobService.CreateRequest("import-export", "xlsx", Map.of("exportBy", "foo")),
+                new ExportJobService.CreateRequest("rentals", "pdf", Map.of("state", "foo")),
+                new ExportJobService.CreateRequest("rentals", "pdf", Map.of("rentalType", "foo")),
+                new ExportJobService.CreateRequest("debts", "pdf", Map.of("overdueDays", -5)),
+                new ExportJobService.CreateRequest("debts", "pdf", Map.of("limit", 501)),
+                new ExportJobService.CreateRequest("revenue", "pdf", Map.of("limit", 0)));
+        for (ExportJobService.CreateRequest r : bad) {
+            assertThatThrownBy(() -> service.create(r)).as(r.toString()).extracting("code")
+                    .isEqualTo(ErrorCode.VALIDATION_ERROR);
+        }
+        verify(dao, never()).insertIfBelowLimit(anyInt(), anyString(), anyString(), anyString(), anyInt(), any());
     }
 
     @Test
@@ -148,7 +177,8 @@ class ExportJobServiceTest {
         ExportJobService busy = service(r -> {
             throw new TaskRejectedException("full");
         });
-        when(dao.insert(anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(5L);
+        when(dao.insertIfBelowLimit(anyInt(), anyString(), anyString(), anyString(), anyInt(), any()))
+                .thenReturn(OptionalLong.of(5L));
         assertThatThrownBy(() -> busy.create(new ExportJobService.CreateRequest("inventory", "xlsx", null)))
                 .extracting("code").isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
         verify(dao).markFailed(eq(5L), anyString(), eq(NOW));

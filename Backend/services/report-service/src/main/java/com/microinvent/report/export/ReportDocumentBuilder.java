@@ -10,6 +10,7 @@ import com.microinvent.report.export.ReportDocument.TableBuilder;
 import com.microinvent.report.report.Amounts;
 import com.microinvent.report.report.NameLookup;
 import com.microinvent.report.report.OperationsReportService;
+import com.microinvent.report.report.ReportParamChecks;
 import com.microinvent.report.report.ReportScope;
 import com.microinvent.report.report.SalesReportService;
 import com.microinvent.report.report.StockReportService;
@@ -37,6 +38,43 @@ public class ReportDocumentBuilder {
     /** Giới hạn số nhóm / dòng khi xuất (API xem trên màn hình mặc định 100). */
     static final int EXPORT_LIMIT_DEFAULT = 1000;
     static final int EXPORT_LIMIT_MAX = 5000;
+    static final int DEBT_LIMIT_MAX = 500;
+
+    /**
+     * Kiểm tham số của job xuất theo đúng quy tắc API xem tương ứng (400 ngay khi tạo job). Gọi trước khi tạo job.
+     */
+    static void validate(ReportExportType type, ExportParams p, LocalDate today) {
+        switch (type) {
+            case INVENTORY -> ReportParamChecks.groupBy(p.groupBy());
+            case IMPORT_EXPORT -> {
+                ReportParamChecks.dateRange(p.from(), p.to(), today);
+                ReportParamChecks.importDim(p.importBy());
+                ReportParamChecks.salesDim(p.exportBy());
+                ReportParamChecks.between("limit", p.limit(), 1, EXPORT_LIMIT_MAX);
+            }
+            case REVENUE, PROFIT -> {
+                ReportParamChecks.dateRange(p.from(), p.to(), today);
+                ReportParamChecks.period(p.period());
+                ReportParamChecks.salesDim(p.by());
+                ReportParamChecks.between("limit", p.limit(), 1, EXPORT_LIMIT_MAX);
+            }
+            case RENTALS -> {
+                ReportParamChecks.dateRange(p.from(), p.to(), today);
+                ReportParamChecks.rentalState(p.state());
+                ReportParamChecks.rentalType(p.rentalType());
+            }
+            case DEBTS -> {
+                ReportParamChecks.between("overdueDays", p.overdueDays(), 1, 3650);
+                ReportParamChecks.between("limit", p.limit(), 1, DEBT_LIMIT_MAX);
+            }
+            case WAREHOUSE_COMPARE -> ReportParamChecks.dateRange(p.from(), p.to(), today);
+            case TRANSFERS -> {
+                ReportParamChecks.dateRange(p.from(), p.to(), today);
+                ReportParamChecks.transferStatuses(p.statuses());
+                ReportParamChecks.between("overdueDays", p.overdueDays(), 1, 365);
+            }
+        }
+    }
 
     private final StockReportService stock;
     private final SalesReportService sales;
@@ -186,6 +224,10 @@ public class ReportDocumentBuilder {
                 + ", đã trả " + s.returned() + ")"));
         meta.add(new Meta("Tiền thuê đã thu", money(s.rentCollected())));
         meta.add(new Meta("Còn phải thu", money(s.outstanding())));
+        if (r.truncated()) {
+            meta.add(new Meta("Lưu ý", "Danh sách bị giới hạn " + OperationsReportService.SOURCE_LIMIT
+                    + " hợp đồng – số liệu có thể thiếu, hãy thu hẹp khoảng ngày / kho"));
+        }
         TableBuilder c = new TableBuilder("Hợp đồng").text("Mã phiếu").text("Loại").text("Kho").text("Khách hàng")
                 .col("Ngày bắt đầu", Kind.DATE).col("Hạn trả", Kind.DATE).text("Trạng thái").text("Tình trạng")
                 .col("Quá hạn (ngày)", Kind.INT).col("Tiền cọc", Kind.MONEY).col("Tiền thuê", Kind.MONEY)
@@ -208,7 +250,7 @@ public class ReportDocumentBuilder {
 
     private List<Table> debts(ExportParams p, List<Meta> meta) {
         OperationsReportService.DebtReport r = operations.debts(p.warehouseIds(), p.overdueDays(),
-                p.limitOr(500, 500));
+                p.limit() == null ? DEBT_LIMIT_MAX : p.limit());
         meta.add(new Meta("Tổng còn phải thu (đã trừ cọc)", money(r.totalNetOutstanding())));
         if (r.unavailable() != null && !r.unavailable().isEmpty()) {
             meta.add(new Meta("Thiếu số liệu từ", String.join(", ", r.unavailable())));
@@ -270,7 +312,7 @@ public class ReportDocumentBuilder {
     private List<Table> transfers(ExportParams p, List<Meta> meta) {
         OperationsReportService.TransferReport r = operations.transfers(p.from(), p.to(), p.warehouseIds(),
                 p.fromWarehouseId(), p.toWarehouseId(), p.productId(), p.statuses(),
-                p.overdueDays() == null ? 3 : Math.max(1, Math.min(p.overdueDays(), 365)));
+                p.overdueDays()); // bỏ trống = cấu hình TRANSFER_OVERDUE_DAYS, giống #69
         OperationsReportService.TransferSummary s = r.summary();
         meta.add(new Meta("Khoảng ngày", fmt(r.from()) + " – " + fmt(r.to())));
         meta.add(new Meta("Số phiếu", s.total() + " (đang trên đường " + s.inTransit() + ", quá hạn " + s.overdue()

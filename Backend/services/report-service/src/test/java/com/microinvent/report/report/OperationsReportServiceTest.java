@@ -1,6 +1,7 @@
 package com.microinvent.report.report;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.microinvent.common.context.UserContext;
 import com.microinvent.common.context.UserContextHolder;
+import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.ApiResponse;
 import com.microinvent.report.client.ReportSourceClients;
 import java.math.BigDecimal;
@@ -62,7 +64,8 @@ class OperationsReportServiceTest {
 
     @Test
     void rentalsKeepOpenContractsAndCountStates() {
-        when(rental.report(isNull(), isNull(), isNull(), eq(false), isNull(), eq("2026-11-29"), anyInt()))
+        when(rental.report(isNull(), isNull(), isNull(), eq(false), isNull(), eq("2026-11-29"), eq("2026-10-01"),
+                anyInt()))
                 .thenReturn(ApiResponse.ok(List.of(
                         contract(1, "OVERDUE", LocalDate.of(2026, 9, 1), 3, 1, "500000", "200000"),
                         contract(2, "RETURNED", LocalDate.of(2026, 9, 2), 2, 2, "0", "0"),     // ngoài khoảng
@@ -81,6 +84,7 @@ class OperationsReportServiceTest {
         assertThat(s.outstandingQty()).isEqualTo(3);
         assertThat(s.depositHeld()).isEqualByComparingTo("600000");
         assertThat(s.rentRevenue()).isEqualByComparingTo("450000");
+        assertThat(r.truncated()).isFalse();
     }
 
     @Test
@@ -89,7 +93,7 @@ class OperationsReportServiceTest {
                 new BigDecimal("1000"), BigDecimal.ZERO, new BigDecimal("1000"), new BigDecimal("100"),
                 new BigDecimal("900"), new BigDecimal("400"), 1, 1, List.of(), List.of());
         when(sales.receivableSummary(isNull(), isNull(), eq(20))).thenReturn(ApiResponse.ok(receivable));
-        when(rental.report(isNull(), isNull(), isNull(), eq(true), isNull(), isNull(), anyInt())).thenReturn(
+        when(rental.report(isNull(), isNull(), isNull(), eq(true), isNull(), isNull(), isNull(), anyInt())).thenReturn(
                 ApiResponse.ok(List.of(contract(1, "OVERDUE", LocalDate.of(2026, 11, 1), 1, 0, "50000", "200000"),
                         contract(2, "NOT_RETURNED", LocalDate.of(2026, 11, 2), 1, 0, "500000", "100000"))));
 
@@ -103,7 +107,7 @@ class OperationsReportServiceTest {
         assertThat(r.totalNetOutstanding()).isEqualByComparingTo("150900");
         assertThat(r.unavailable()).isEmpty();
 
-        when(rental.report(any(), any(), any(), anyBoolean(), any(), any(), anyInt()))
+        when(rental.report(any(), any(), any(), anyBoolean(), any(), any(), any(), anyInt()))
                 .thenThrow(new RuntimeException("down"));
         OperationsReportService.DebtReport partial = service.debts(null, null, 20);
         assertThat(partial.unavailable()).containsExactly("rental-service");
@@ -117,13 +121,14 @@ class OperationsReportServiceTest {
         ReportSourceClients.Transfer t2 = new ReportSourceClients.Transfer(2, "PCK-2", "DISCREPANCY", 2, 1,
                 LocalDateTime.of(2026, 11, 21, 8, 0), null, null, null, BigDecimal.ONE);
         when(inventory.transfers(isNull(), eq("2026-10-31"), eq("2026-11-29"), isNull(), isNull(), isNull(),
-                isNull(), eq(3), anyInt())).thenReturn(ApiResponse.ok(List.of(
+                isNull(), isNull(), anyInt())).thenReturn(ApiResponse.ok(List.of(
                         new ReportSourceClients.TransferReport(t1, true,
                                 List.of(new ReportSourceClients.TransferItem(1, 5, "SP05", "Chuột", 4, null))),
                         new ReportSourceClients.TransferReport(t2, false,
                                 List.of(new ReportSourceClients.TransferItem(2, 5, "SP05", "Chuột", 3, 2))))));
 
-        OperationsReportService.TransferReport r = service.transfers(null, null, null, null, null, null, null, 3);
+        // overdueDays bỏ trống → inventory dùng cấu hình TRANSFER_OVERDUE_DAYS
+        OperationsReportService.TransferReport r = service.transfers(null, null, null, null, null, null, null, null);
 
         assertThat(r.summary().total()).isEqualTo(2);
         assertThat(r.summary().inTransit()).isEqualTo(1);
@@ -161,5 +166,30 @@ class OperationsReportServiceTest {
         assertThat(hcm.exportQty()).isEqualTo(3);
         assertThat(hcm.salesRevenue()).isEqualByComparingTo("900");
         assertThat(hcm.totalRevenue()).isEqualByComparingTo("1200");
+    }
+
+    @Test
+    void transferStatusesAreValidated() {
+        assertThatThrownBy(() -> service.transfers(null, null, null, null, null, null, List.of("FOO"), null))
+                .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+        assertThatThrownBy(() -> service.transfers(null, null, null, null, null, null, List.of("draft"), null))
+                .extracting("code").isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    void clientErrorFromSourceKeepsItsCode() {
+        feign.Request req = feign.Request.create(feign.Request.HttpMethod.GET, "/x", java.util.Map.of(), null,
+                java.nio.charset.StandardCharsets.UTF_8, null);
+        byte[] body = "{\"success\":false,\"error\":{\"code\":\"TENANT_NOT_FOUND\",\"message\":\"Tenant không tồn tại\"}}"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(rental.report(any(), any(), any(), anyBoolean(), any(), any(), any(), anyInt()))
+                .thenThrow(new feign.FeignException.BadRequest("400", req, body, java.util.Map.of()));
+        assertThatThrownBy(() -> service.rentals(null, null, null, null, null)).extracting("code")
+                .isEqualTo(ErrorCode.TENANT_NOT_FOUND);
+
+        org.mockito.Mockito.doThrow(new feign.FeignException.InternalServerError("500", req, body, java.util.Map.of()))
+                .when(rental).report(any(), any(), any(), anyBoolean(), any(), any(), any(), anyInt());
+        assertThatThrownBy(() -> service.rentals(null, null, null, null, null)).extracting("code")
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
     }
 }

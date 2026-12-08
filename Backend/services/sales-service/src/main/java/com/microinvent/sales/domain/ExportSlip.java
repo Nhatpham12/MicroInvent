@@ -111,6 +111,10 @@ public class ExportSlip {
     @Column(name = "payment_status", nullable = false)
     private PaymentStatus paymentStatus = PaymentStatus.UNPAID;
 
+    /** Giảm trừ công nợ do đổi / trả hàng; còn phải thu = tổng − đã thu − số này. */
+    @Column(name = "returned_credit", nullable = false, precision = 18, scale = 2)
+    private BigDecimal returnedCredit = BigDecimal.ZERO;
+
     /** Hạn thanh toán (công nợ). */
     @Column(name = "due_date")
     private LocalDate dueDate;

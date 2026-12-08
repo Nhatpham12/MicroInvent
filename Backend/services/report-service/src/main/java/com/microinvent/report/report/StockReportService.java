@@ -104,6 +104,9 @@ public class StockReportService {
             try {
                 live = snapshots.currentBalances();
             } catch (RuntimeException ex) {
+                SourceErrors.clientError(ex).ifPresent(e -> {
+                    throw e;
+                });
                 log.warn("Không đọc được tồn hiện tại ở inventory-service: {}", ex.toString());
                 throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "Không đọc được tồn kho hiện tại");
             }

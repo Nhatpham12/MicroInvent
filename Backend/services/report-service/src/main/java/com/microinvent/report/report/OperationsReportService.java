@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 public class OperationsReportService {
 
     private static final Logger log = LoggerFactory.getLogger(OperationsReportService.class);
-    static final int SOURCE_LIMIT = 2000;
+    public static final int SOURCE_LIMIT = 2000;
 
     private final ReportSourceClients.Rental rental;
     private final ReportSourceClients.Sales sales;
@@ -65,7 +65,9 @@ public class OperationsReportService {
             String warehouseName) {
     }
 
-    public record RentalReport(LocalDate from, LocalDate to, RentalSummary summary, List<RentalRow> contracts) {
+    /** @param truncated chạm giới hạn {@link #SOURCE_LIMIT} hợp đồng: danh sách / tổng có thể thiếu, cần thu hẹp lọc */
+    public record RentalReport(LocalDate from, LocalDate to, RentalSummary summary, List<RentalRow> contracts,
+            boolean truncated) {
     }
 
     public RentalReport rentals(LocalDate from, LocalDate to, List<Integer> warehouseIds, String state,
@@ -77,8 +79,10 @@ public class OperationsReportService {
         String type = oneOf("rentalType", upper(rentalType), List.of("RENT", "LOAN"));
         List<ReportSourceClients.RentalContract> list = scope.isEmpty() ? List.of()
                 : required("rental-service", () -> rental.report(scope.list(), type, st, false, null,
-                        range.to().toString(), SOURCE_LIMIT));
-        // Hợp đồng còn mở (chưa trả hết) luôn hiện dù bắt đầu trước from; đã trả hết chỉ hiện nếu bắt đầu trong khoảng
+                        range.to().toString(), range.from().toString(), SOURCE_LIMIT));
+        // Hợp đồng còn mở (chưa trả hết) luôn hiện dù bắt đầu trước from; đã trả hết chỉ hiện nếu bắt đầu trong khoảng.
+        // rental-service đã lọc trong SQL (returnedFrom) trước LIMIT; lọc lại ở đây phòng service nguồn bản cũ.
+        boolean truncated = list.size() >= SOURCE_LIMIT;
         list = list.stream().filter(c -> !"RETURNED".equals(c.state()) || !c.startDate().isBefore(range.from()))
                 .toList();
         Map<Integer, ReportSourceClients.Warehouse> wh = names.warehouses();
@@ -89,7 +93,7 @@ public class OperationsReportService {
         BigDecimal rentRevenue = dao.salesByType(scope, range.from(), range.to()).stream()
                 .filter(r -> "RENT".equals(r.sourceType())).map(ReportDao.SalesTypeRow::revenue)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new RentalReport(range.from(), range.to(), rentalSummary(list, rentRevenue), rows);
+        return new RentalReport(range.from(), range.to(), rentalSummary(list, rentRevenue), rows, truncated);
     }
 
     static RentalSummary rentalSummary(List<ReportSourceClients.RentalContract> list, BigDecimal rentRevenue) {
@@ -150,7 +154,7 @@ public class OperationsReportService {
         ReportSourceClients.ReceivableSummary receivable = optional("sales-service", unavailable,
                 () -> sales.receivableSummary(scope.list(), overdueDays, limit));
         List<ReportSourceClients.RentalContract> unpaid = optional("rental-service", unavailable,
-                () -> rental.report(scope.list(), null, null, true, null, null, SOURCE_LIMIT));
+                () -> rental.report(scope.list(), null, null, true, null, null, null, SOURCE_LIMIT));
         RentalDebt rentalDebt = rentalDebt(unpaid == null ? List.of() : unpaid, limit);
         BigDecimal total = rentalDebt.netOutstanding()
                 .add(receivable == null ? BigDecimal.ZERO : nz(receivable.netOutstanding()));
@@ -245,12 +249,19 @@ public class OperationsReportService {
     public record TransferReport(LocalDate from, LocalDate to, TransferSummary summary, List<TransferRow> transfers) {
     }
 
+    /** Trạng thái phiếu chuyển xem được trong báo cáo (nháp không tính). */
+    static final List<String> TRANSFER_STATUSES = List.of("PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED",
+            "DISCREPANCY", "COMPLETED", "CANCELLED");
+
+    /** @param overdueDays null = cấu hình TRANSFER_OVERDUE_DAYS của inventory-service */
     public TransferReport transfers(LocalDate from, LocalDate to, List<Integer> warehouseIds, Integer fromWarehouseId,
-            Integer toWarehouseId, Integer productId, List<String> statuses, int overdueDays) {
+            Integer toWarehouseId, Integer productId, List<String> statuses, Integer overdueDays) {
         ReportScope scope = ReportScope.of(warehouseIds);
         LocalDate t = to == null ? LocalDate.now(clock) : to;
         DateRange range = DateRange.of(from, t, t, t.minusDays(29));
-        List<String> st = statuses == null ? null : statuses.stream().map(OperationsReportService::upper).toList();
+        List<String> picked = statuses == null ? List.of() : statuses.stream().map(OperationsReportService::upper)
+                .filter(java.util.Objects::nonNull).map(x -> oneOf("statuses", x, TRANSFER_STATUSES)).toList();
+        List<String> st = picked.isEmpty() ? null : picked;
         List<ReportSourceClients.TransferReport> list = scope.isEmpty() ? List.of()
                 : required("inventory-service", () -> inventory.transfers(scope.list(), range.from().toString(),
                         range.to().toString(), fromWarehouseId, toWarehouseId, st, productId, overdueDays,
@@ -290,7 +301,7 @@ public class OperationsReportService {
         return w == null ? null : w.code();
     }
 
-    /** Gọi service nguồn bắt buộc: lỗi → 503 cho người xem. */
+    /** Gọi service nguồn bắt buộc: lỗi 4xx trả lại nguyên mã, lỗi khác → 503 cho người xem. */
     static <T> T required(String service, Supplier<ApiResponse<T>> call) {
         try {
             ApiResponse<T> res = call.get();
@@ -299,6 +310,9 @@ public class OperationsReportService {
             }
             return res.data();
         } catch (RuntimeException ex) {
+            SourceErrors.clientError(ex).ifPresent(e -> {
+                throw e; // lỗi 4xx (vd tenant không tồn tại) trả lại đúng mã
+            });
             log.warn("Báo cáo: gọi {} lỗi: {}", service, ex.toString());
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "Không lấy được dữ liệu từ " + service);
         }

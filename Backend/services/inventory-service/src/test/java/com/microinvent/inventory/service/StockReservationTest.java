@@ -61,6 +61,7 @@ class StockReservationTest {
         w.setCode("HN01");
         w.setStatus(Warehouse.Status.ACTIVE);
         when(warehouses.findById(1)).thenReturn(Optional.of(w));
+        when(warehouses.shareLock(1)).thenReturn(Optional.of(WarehouseStates.of(w)));
         when(balances.lock(any(), any())).thenAnswer(inv -> Optional.ofNullable(stock.get(inv.<Integer>getArgument(0))));
         when(movements.save(any(StockMovement.class))).thenAnswer(inv -> inv.getArgument(0));
         when(holds.save(any(StockHold.class))).thenAnswer(inv -> {

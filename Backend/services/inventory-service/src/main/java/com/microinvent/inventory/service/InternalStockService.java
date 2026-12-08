@@ -18,12 +18,14 @@ import com.microinvent.inventory.web.dto.StockCommitRequest;
 import com.microinvent.inventory.web.dto.StockReceiveRequest;
 import com.microinvent.inventory.web.dto.StockReleaseRequest;
 import com.microinvent.inventory.web.dto.StockReserveRequest;
+import com.microinvent.inventory.web.dto.StockReturnInRequest;
 import com.microinvent.inventory.web.dto.StockResult;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -321,11 +323,17 @@ public class InternalStockService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
                     Map.of("movementType", "EXPORT_SLIP → EXPORT; RENTAL → RENT hoặc LOAN"));
         }
+        // khóa kho trước dòng tồn (cùng thứ tự với các thao tác khác và phiếu kiểm kê)
+        List<StockHold> peek = holds.findByRefTypeAndRefIdAndStatus(req.refType(), req.refId(),
+                StockHold.Status.ACTIVE);
+        if (peek.isEmpty()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Chứng từ không có hàng đang giữ để xuất");
+        }
+        requireWritable(peek.get(0).getWarehouseId());
         List<StockHold> active = lockHolds(req.refType(), req.refId());
         if (active.isEmpty()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chứng từ không có hàng đang giữ để xuất");
         }
-        requireWritable(active.get(0).getWarehouseId());
         StockItem.Status itemStatus = switch (req.movementType()) {
             case RENT -> StockItem.Status.RENTED;
             case LOAN -> StockItem.Status.LOANED;
@@ -383,6 +391,123 @@ public class InternalStockService {
             }
         }
         return new StockResult(List.of(), active.stream().map(StockHold::getId).toList(), List.of());
+    }
+
+    /**
+     * Nhận lại hàng đã rời kho theo chứng từ gốc (trả hàng thuê / mượn, khách trả hàng đã mua) tại kho bất kỳ – xem
+     * {@link StockReturnInRequest}. Kiểm hết các dòng rồi mới đổi tồn. Khóa dòng tồn theo (productId, warehouseId) tăng
+     * dần rồi mới khóa serial – cùng thứ tự với các thao tác khác.
+     */
+    public StockResult returnIn(StockReturnInRequest req) {
+        boolean rental = req.refType() == StockMovement.RefType.RENTAL_RETURN;
+        if (!rental && req.refType() != StockMovement.RefType.SALES_RETURN) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                    Map.of("refType", "Chỉ nhận RENTAL_RETURN, SALES_RETURN"));
+        }
+        if (rental && req.originWarehouseId() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                    Map.of("originWarehouseId", "Trả hàng thuê cần kho đã xuất cho thuê"));
+        }
+        requireWritable(req.warehouseId());
+        Map<Integer, Integer> qtyByProduct = new TreeMap<>();
+        List<String> serials = new ArrayList<>();
+        for (StockReturnInRequest.Line l : req.lines()) {
+            qtyByProduct.merge(l.productId(), l.qty(), Integer::sum);
+            if (l.serials() != null && !l.serials().isEmpty()) {
+                if (l.serials().size() != l.qty()) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                            Map.of("serials", "Sản phẩm " + l.productId() + ": số serial phải bằng số lượng " + l.qty()));
+                }
+                serials.addAll(l.serials().stream().map(String::trim).toList());
+            }
+        }
+        if (new HashSet<>(serials).size() != serials.size()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
+                    Map.of("serials", "Serial bị lặp trong yêu cầu"));
+        }
+
+        Map<Integer, StockBalance> target = new HashMap<>();
+        Map<Integer, StockBalance> origin = new HashMap<>();
+        for (Integer productId : qtyByProduct.keySet()) {
+            Integer from = rental ? req.originWarehouseId() : null;
+            if (from != null && from < req.warehouseId()) {
+                origin.put(productId, balances.lock(productId, from).orElse(null));
+            }
+            target.put(productId, lockOrCreate(productId, req.warehouseId()));
+            if (from != null && from >= req.warehouseId()) {
+                origin.put(productId, from.equals(req.warehouseId()) ? target.get(productId)
+                        : balances.lock(productId, from).orElse(null));
+            }
+        }
+        List<String> problems = new ArrayList<>();
+        if (rental) {
+            qtyByProduct.forEach((productId, qty) -> {
+                StockBalance o = origin.get(productId);
+                if (o == null || o.getQtyRentedLoaned() < qty) {
+                    problems.add("Sản phẩm " + productId + ": kho cho thuê chỉ còn "
+                            + (o == null ? 0 : o.getQtyRentedLoaned()) + " đang cho thuê / mượn");
+                }
+            });
+        }
+        Map<String, StockItem> units = serials.isEmpty() ? Map.of() : items.lockBySerials(serials).stream()
+                .collect(Collectors.toMap(StockItem::getSerial, i -> i));
+        String sourceType = rental ? StockHold.RefType.RENTAL.name() : StockHold.RefType.EXPORT_SLIP.name();
+        Set<StockItem.Status> outStatuses = rental ? Set.of(StockItem.Status.RENTED, StockItem.Status.LOANED)
+                : Set.of(StockItem.Status.SOLD);
+        for (StockReturnInRequest.Line l : req.lines()) {
+            if (l.serials() == null) {
+                continue;
+            }
+            for (String s : l.serials()) {
+                StockItem u = units.get(s.trim());
+                if (u == null || !u.getProductId().equals(l.productId()) || !outStatuses.contains(u.getStatus())
+                        || !sourceType.equals(u.getCurrentRefType()) || !req.sourceRefId().equals(u.getCurrentRefId())) {
+                    problems.add("Serial " + s.trim() + " không thuộc chứng từ gốc hoặc chưa rời kho");
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Không nhận lại được hàng", problems);
+        }
+
+        List<StockResult.Movement> result = new ArrayList<>();
+        for (StockReturnInRequest.Line l : req.lines()) {
+            StockBalance t = target.get(l.productId());
+            boolean damaged = l.condition() == StockReceiveRequest.Condition.DAMAGED;
+            if (rental) {
+                StockBalance o = origin.get(l.productId());
+                o.setQtyRentedLoaned(o.getQtyRentedLoaned() - l.qty());
+            }
+            // Giá vốn hàng nhận lại: chứng từ gửi → giá từng serial → bình quân kho cho thuê → bình quân kho nhận.
+            BigDecimal unitCost = l.unitCost();
+            if (unitCost == null && l.serials() != null && !l.serials().isEmpty()) {
+                unitCost = l.serials().stream().map(s -> units.get(s.trim()).getCostPrice())
+                        .reduce(BigDecimal.ZERO, BigDecimal::add)
+                        .divide(BigDecimal.valueOf(l.serials().size()), 2, RoundingMode.HALF_UP);
+            }
+            if (unitCost == null) {
+                unitCost = rental ? origin.get(l.productId()).getAvgCost() : t.getAvgCost();
+            }
+            int before = t.getQtyOnHand();
+            t.setAvgCost(weightedAverage(t.getAvgCost(), before, unitCost, l.qty()));
+            t.setQtyOnHand(before + l.qty());
+            if (damaged) {
+                t.setQtyDamaged(t.getQtyDamaged() + l.qty());
+            }
+            if (l.serials() != null) {
+                for (String s : l.serials()) {
+                    StockItem u = units.get(s.trim());
+                    u.setStatus(damaged ? StockItem.Status.DAMAGED : StockItem.Status.AVAILABLE);
+                    u.setWarehouseId(req.warehouseId());
+                    u.setLastWarehouseId(req.warehouseId());
+                    u.setCurrentRefType(null);
+                    u.setCurrentRefId(null);
+                }
+            }
+            result.add(StockResult.Movement.of(movements.save(movement(l.productId(), req.warehouseId(),
+                    StockMovement.Type.RETURN, req.refType(), req.refId(), l.qty(), before, unitCost, req.userId()))));
+        }
+        return new StockResult(result, List.of(), List.of());
     }
 
     /**
@@ -449,14 +574,17 @@ public class InternalStockService {
         return h;
     }
 
-    /** Kho phải đang hoạt động và không bị khóa kiểm kê mới được thay đổi tồn. */
+    /**
+     * Kho phải đang hoạt động và không bị khóa kiểm kê mới được thay đổi tồn. Khóa S dòng kho tới hết transaction
+     * (gọi trước khi khóa dòng tồn) – xem {@link WarehouseRepository#shareLock}.
+     */
     private void requireWritable(Integer warehouseId) {
-        Warehouse w = warehouses.findById(warehouseId)
+        WarehouseRepository.WarehouseState w = warehouses.shareLock(warehouseId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy kho"));
-        if (w.getStatus() != Warehouse.Status.ACTIVE) {
+        if (!w.active()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " không ở trạng thái hoạt động");
         }
-        if (w.isStocktakeLocked()) {
+        if (w.locked()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " đang khóa giao dịch để kiểm kê");
         }
     }

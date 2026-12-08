@@ -37,7 +37,8 @@ public final class ReportSourceClients {
                 @RequestParam(value = "toWarehouseId", required = false) Integer toWarehouseId,
                 @RequestParam(value = "statuses", required = false) List<String> statuses,
                 @RequestParam(value = "productId", required = false) Integer productId,
-                @RequestParam("overdueDays") int overdueDays, @RequestParam("limit") int limit);
+                @RequestParam(value = "overdueDays", required = false) Integer overdueDays,
+                @RequestParam("limit") int limit);
 
         @GetMapping("/transfer-counts")
         ApiResponse<TransferCounts> transferCounts(@RequestParam(value = "warehouseIds", required = false)
@@ -108,7 +109,9 @@ public final class ReportSourceClients {
                 @RequestParam(value = "state", required = false) String state,
                 @RequestParam("unpaidOnly") boolean unpaidOnly,
                 @RequestParam(value = "from", required = false) String from,
-                @RequestParam(value = "to", required = false) String to, @RequestParam("limit") int limit);
+                @RequestParam(value = "to", required = false) String to,
+                @RequestParam(value = "returnedFrom", required = false) String returnedFrom,
+                @RequestParam("limit") int limit);
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

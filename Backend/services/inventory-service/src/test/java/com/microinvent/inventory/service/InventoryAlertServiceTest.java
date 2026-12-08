@@ -1,11 +1,15 @@
 package com.microinvent.inventory.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.microinvent.common.alert.AlertCandidate;
+import com.microinvent.common.exception.BusinessException;
+import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.inventory.repository.ReportSourceDao;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -21,12 +25,14 @@ class InventoryAlertServiceTest {
     MinStockService minStock = mock(MinStockService.class);
     ReportSourceDao dao = mock(ReportSourceDao.class);
     static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 9, 0);
+    static final MinStockService.Thresholds T = new MinStockService.Thresholds(Map.of(6, 4), true);
     InventoryAlertService service = new InventoryAlertService(minStock, dao,
             Clock.fixed(NOW.atZone(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault()));
 
     @Test
     void buildsCandidatesForEachRule() {
-        when(minStock.belowMin(true, List.of())).thenReturn(List.of(
+        when(minStock.requiredThresholds()).thenReturn(T);
+        when(minStock.belowMin(true, List.of(), T)).thenReturn(List.of(
                 new MinStockService.LowStockRow(5, 1, 10, 2, false), new MinStockService.LowStockRow(6, 2, 4, 1, true)));
         when(dao.warehouseCodes()).thenReturn(Map.of(1, "HN01", 2, "HCM01"));
         when(dao.activeWarehouseIds()).thenReturn(Set.of(1, 2));
@@ -56,11 +62,21 @@ class InventoryAlertServiceTest {
 
     @Test
     void lowStockOfInactiveWarehouseIsSkipped() {
-        when(minStock.belowMin(true, List.of())).thenReturn(List.of(
+        when(minStock.requiredThresholds()).thenReturn(T);
+        when(minStock.belowMin(true, List.of(), T)).thenReturn(List.of(
                 new MinStockService.LowStockRow(5, 3, 10, 2, false), new MinStockService.LowStockRow(6, 3, 4, 1, true)));
         when(dao.warehouseCodes()).thenReturn(Map.of(3, "DN01"));
         when(dao.activeWarehouseIds()).thenReturn(Set.of(1, 2));
 
         assertThat(service.collect(24, 3, 24)).isEmpty();
+    }
+
+    @Test
+    void catalogDownFailsTheScanInsteadOfDroppingAlerts() {
+        when(minStock.requiredThresholds()).thenThrow(new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "down"));
+
+        assertThatThrownBy(() -> service.collect(24, 3, 24)).extracting("code")
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+        verifyNoInteractions(dao);
     }
 }

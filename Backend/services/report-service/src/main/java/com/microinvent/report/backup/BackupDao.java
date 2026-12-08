@@ -105,6 +105,16 @@ public class BackupDao {
                 + ") ORDER BY SCHEMA_NAME", String.class, names.toArray());
     }
 
+    /** Câu CREATE TABLE của một bảng (tên đã kiểm tra ở service), null nếu không đọc được. */
+    public String showCreateTable(String database, String table) {
+        try {
+            return jdbc.queryForObject("SHOW CREATE TABLE `" + database + "`.`" + table + "`",
+                    (rs, i) -> rs.getString(2));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     private static BackupLog map(ResultSet rs, int i) throws SQLException {
         long rawSize = rs.getLong("size_bytes");
         Long size = rs.wasNull() ? null : rawSize;

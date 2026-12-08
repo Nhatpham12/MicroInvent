@@ -10,6 +10,7 @@ import com.microinvent.inventory.web.dto.StockCommitRequest;
 import com.microinvent.inventory.web.dto.StockReceiveRequest;
 import com.microinvent.inventory.web.dto.StockReleaseRequest;
 import com.microinvent.inventory.web.dto.StockReserveRequest;
+import com.microinvent.inventory.web.dto.StockReturnInRequest;
 import com.microinvent.inventory.web.dto.StockResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -76,5 +77,12 @@ public class InternalStockController {
     public ApiResponse<StockResult> release(@RequestHeader(HeaderNames.IDEMPOTENCY_KEY) String key,
             @Valid @RequestBody StockReleaseRequest req) {
         return ApiResponse.ok(idempotency.execute("stock.release", key, StockResult.class, () -> service.release(req)));
+    }
+
+    @Operation(summary = "Nhận lại hàng đã cho thuê / đã bán tại kho bất kỳ (RENTAL_RETURN / SALES_RETURN)")
+    @PostMapping("/return-in")
+    public ApiResponse<StockResult> returnIn(@RequestHeader(HeaderNames.IDEMPOTENCY_KEY) String key,
+            @Valid @RequestBody StockReturnInRequest req) {
+        return ApiResponse.ok(idempotency.execute("stock.return-in", key, StockResult.class, () -> service.returnIn(req)));
     }
 }

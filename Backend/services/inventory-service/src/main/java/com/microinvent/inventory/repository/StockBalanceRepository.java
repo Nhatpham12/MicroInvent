@@ -2,6 +2,7 @@ package com.microinvent.inventory.repository;
 
 import com.microinvent.inventory.domain.StockBalance;
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -104,4 +105,19 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
             ORDER BY b.warehouseId
             """)
     List<StockBalance> findAvailableElsewhere(Integer productId, Integer excludeWarehouseId);
+
+    /** Sản phẩm đang có tồn thực trong kho (kiểm kê toàn kho). */
+    @Query("SELECT b.productId FROM StockBalance b WHERE b.warehouseId = :warehouseId AND b.qtyOnHand > 0"
+            + " ORDER BY b.productId")
+    List<Integer> findProductIdsInStock(Integer warehouseId);
+
+    /**
+     * Giá vốn bình quân của sản phẩm ở các kho khác đang có tồn (bình quân theo số tồn); null nếu không kho nào có –
+     * giá cho hàng thừa kiểm kê khi kho kiểm chưa có giá vốn.
+     */
+    @Query(value = """
+            SELECT ROUND(SUM(avg_cost * qty_on_hand) / SUM(qty_on_hand), 2) FROM stock_balances
+            WHERE product_id = :productId AND warehouse_id <> :warehouseId AND qty_on_hand > 0 AND avg_cost > 0
+            """, nativeQuery = true)
+    BigDecimal avgCostElsewhere(Integer productId, Integer warehouseId);
 }
