@@ -4,7 +4,7 @@ Nạp dữ liệu demo 3 kho cho MicroInvent (T52) – gọi API thật qua api-
 tồn kho, read model báo cáo và nhật ký thao tác đều sinh ra đúng như người dùng thao tác.
 
 Chạy (trên VPS, trong thư mục Backend):
-    docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile seed run --rm seed
+    docker compose -p microinvent-prod -f docker-compose.yml -f docker-compose.prod.yml --profile seed run --rm seed
 Hoặc trực tiếp (Python 3.9+, không cần thư viện ngoài):
     GATEWAY_URL=http://localhost:8080 ADMIN_PASSWORD=... python3 deploy/seed/seed_demo.py
 
@@ -16,7 +16,7 @@ Biến môi trường:
     TENANT           mặc định tigernet
     ADMIN_USERNAME   mặc định admin
     ADMIN_PASSWORD   bắt buộc (= BOOTSTRAP_ADMIN_PASSWORD lúc deploy)
-    DEMO_PASSWORD    mật khẩu cho mọi tài khoản demo, mặc định Demo@1234
+    DEMO_PASSWORD    bắt buộc, mật khẩu chung cho mọi tài khoản demo (deploy.sh init sinh ngẫu nhiên)
     WAIT_SECONDS     chờ gateway + service sẵn sàng tối đa bao lâu, mặc định 600
 """
 import json
@@ -32,7 +32,7 @@ GATEWAY = os.environ.get("GATEWAY_URL", "http://api-gateway:8080").rstrip("/")
 TENANT = os.environ.get("TENANT", "tigernet")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "Demo@1234")
+DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "")
 WAIT_SECONDS = int(os.environ.get("WAIT_SECONDS", "600"))
 MARK = "[demo-seed]"
 
@@ -149,12 +149,12 @@ class Api:
         self.tenant = tenant
         self.token = None
 
-    def call(self, method, path, body=None, params=None, retries=6):
+    def call(self, method, path, body=None, params=None, retries=6, headers=None):
         url = self.base + path
         if params:
             url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
         data = None if body is None else json.dumps(body).encode("utf-8")
-        headers = {"Accept": "application/json", "X-Tenant-Id": self.tenant}
+        headers = {"Accept": "application/json", "X-Tenant-Id": self.tenant, **(headers or {})}
         if data is not None:
             headers["Content-Type"] = "application/json"
         if self.token:
@@ -168,8 +168,11 @@ class Api:
                     return payload.get("data", payload)
             except urllib.error.HTTPError as e:
                 raw = e.read().decode("utf-8", "replace")
-                # 429 = rate limit gateway; 502/503 = service chưa đăng ký Eureka xong → chờ rồi thử lại
-                if e.code in (429, 502, 503, 504) and attempt < retries - 1:
+                # 429 = rate limit gateway; 503 = service chưa đăng ký Eureka xong → request chưa tới service, thử lại.
+                # 502/504 có thể xảy ra SAU khi service đã ghi dữ liệu → chỉ thử lại với GET/PUT (lặp lại không sao),
+                # hoặc POST có Idempotency-Key.
+                safe = method in ("GET", "PUT") or "Idempotency-Key" in headers
+                if (e.code in (429, 503) or (safe and e.code in (502, 504))) and attempt < retries - 1:
                     time.sleep(1.5 * (attempt + 1))
                     continue
                 raise ApiError(e.code, raw) from None
@@ -183,8 +186,8 @@ class Api:
     def get(self, path, **params):
         return self.call("GET", path, params=params)
 
-    def post(self, path, body=None):
-        return self.call("POST", path, body if body is not None else {})
+    def post(self, path, body=None, headers=None):
+        return self.call("POST", path, body if body is not None else {}, headers=headers)
 
     def put(self, path, body):
         return self.call("PUT", path, body)
@@ -431,7 +434,7 @@ def seed_exports(wh_ids, prods, customer_ids):
                     "refType": "EXPORT_SLIP", "refId": sid, "direction": "IN", "amount": amount,
                     "method": "BANK_TRANSFER" if transfer else "CASH",
                     "bankRef": f"FT{datetime.now():%y%m%d}{sid:05d}" if transfer else None,
-                    "note": f"Thanh toán demo {MARK}"})
+                    "note": f"Thanh toán demo {MARK}"}, headers={"Idempotency-Key": f"demo-seed-{sid}"})
                 msg += f", khách trả {paid_pct}%"
             elif not paid_pct and created:
                 msg += ", công nợ"
@@ -441,6 +444,8 @@ def seed_exports(wh_ids, prods, customer_ids):
 def main():
     if not ADMIN_PASSWORD:
         sys.exit("Thiếu ADMIN_PASSWORD (mật khẩu tài khoản ADMIN, = BOOTSTRAP_ADMIN_PASSWORD).")
+    if not DEMO_PASSWORD:
+        sys.exit("Thiếu DEMO_PASSWORD (mật khẩu chung các tài khoản demo). Chạy ./deploy/deploy.sh init hoặc đặt trong .env.")
     api = Api(GATEWAY, TENANT)
     log(f"Chờ hệ thống tại {GATEWAY} (tenant {TENANT})...")
     wait_ready(api)

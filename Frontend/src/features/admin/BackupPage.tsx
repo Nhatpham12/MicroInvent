@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppShell } from '../../components/AppShell'
 import { ApiError, fetchBackups, startBackup, useRealApi } from './adminApi'
 import type { BackupLog, BackupStatus, BackupTrigger, Page } from './adminApi'
@@ -33,20 +33,31 @@ function BackupPage() {
   const [notice, setNotice] = useState('')
   const [starting, setStarting] = useState(false)
 
+  // Có bản backup đang chạy (bất kể bộ lọc / trang đang xem) – dùng để khóa nút và tự hỏi lại
+  const [running, setRunning] = useState(false)
+  // Chỉ nhận kết quả của lần tải mới nhất: lần hỏi lại cũ về sau không ghi đè bộ lọc vừa đổi
+  const requestSeq = useRef(0)
+
   const load = useCallback(() => {
-    return fetchBackups({ status: status || undefined, triggerType: trigger || undefined, page, size: pageSize })
-      .then((res) => {
+    const seq = ++requestSeq.current
+    return Promise.all([
+      fetchBackups({ status: status || undefined, triggerType: trigger || undefined, page, size: pageSize }),
+      fetchBackups({ status: 'RUNNING', page: 0, size: 1 }),
+    ])
+      .then(([res, runningRes]) => {
+        if (seq !== requestSeq.current) return
         setData(res)
+        setRunning(runningRes.totalElements > 0)
         setError('')
       })
-      .catch((e: Error) => setError(e.message))
+      .catch((e: Error) => {
+        if (seq === requestSeq.current) setError(e.message)
+      })
   }, [status, trigger, page])
 
   useEffect(() => {
     load()
   }, [load])
-
-  const running = data?.content.some((b) => b.status === 'RUNNING') ?? false
 
   // Có bản đang chạy thì hỏi lại mỗi 2 giây tới khi xong (API #71 không đẩy realtime)
   useEffect(() => {
