@@ -97,7 +97,7 @@ public class HoldService {
      */
     public List<HoldView> create(HoldRequest req) {
         checkAccess(req.warehouseId());
-        Warehouse w = requireWritable(req.warehouseId());
+        WarehouseRepository.WarehouseState w = requireWritable(req.warehouseId());
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiresAt = req.expiresAt() != null ? req.expiresAt() : now.plusDays(defaultDays);
         checkExpiry(expiresAt);
@@ -301,13 +301,14 @@ public class HoldService {
         }
     }
 
-    private Warehouse requireWritable(Integer warehouseId) {
-        Warehouse w = warehouses.findById(warehouseId)
+    /** Kho hoạt động, không khóa kiểm kê; khóa S dòng kho trước khi khóa dòng tồn (WarehouseRepository#shareLock). */
+    private WarehouseRepository.WarehouseState requireWritable(Integer warehouseId) {
+        WarehouseRepository.WarehouseState w = warehouses.shareLock(warehouseId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy kho"));
-        if (w.getStatus() != Warehouse.Status.ACTIVE) {
+        if (!w.active()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " không ở trạng thái hoạt động");
         }
-        if (w.isStocktakeLocked()) {
+        if (w.locked()) {
             throw new BusinessException(ErrorCode.CONFLICT, "Kho " + w.getCode() + " đang khóa giao dịch để kiểm kê");
         }
         return w;

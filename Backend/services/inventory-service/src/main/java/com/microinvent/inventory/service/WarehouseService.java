@@ -71,7 +71,11 @@ public class WarehouseService {
         Map<Integer, StockTotalView> totals = pageIds.isEmpty() ? Map.of()
                 : repository.sumStock(pageIds).stream()
                         .collect(Collectors.toMap(StockTotalView::getWarehouseId, Function.identity()));
-        return PageResponse.of(page.map(w -> toResponse(w, totals.get(w.getId()))));
+        Map<Integer, String> open = pageIds.isEmpty() ? Map.of()
+                : repository.findOpenStocktakes(pageIds).stream().collect(Collectors.toMap(
+                        WarehouseRepository.OpenStocktakeView::getWarehouseId,
+                        WarehouseRepository.OpenStocktakeView::getCode, (x, y) -> x));
+        return PageResponse.of(page.map(w -> toResponse(w, totals.get(w.getId()), open.get(w.getId()))));
     }
 
     @Transactional(readOnly = true)
@@ -90,7 +94,7 @@ public class WarehouseService {
         apply(w, req);
         // Chưa có kho mặc định (thường là kho đầu tiên) thì kho mới tự nhận, để hệ thống luôn có kho mặc định.
         w.setDefaultWarehouse(!repository.existsByDefaultWarehouseTrue());
-        return toResponse(repository.save(w), null);
+        return toResponse(repository.save(w), null, null);
     }
 
     public WarehouseResponse update(Integer id, WarehouseRequest req) {
@@ -218,11 +222,13 @@ public class WarehouseService {
 
     private WarehouseResponse toResponse(Warehouse w) {
         List<StockTotalView> totals = repository.sumStock(List.of(w.getId()));
-        return toResponse(w, totals.isEmpty() ? null : totals.get(0));
+        String open = repository.findOpenStocktakes(List.of(w.getId())).stream()
+                .map(WarehouseRepository.OpenStocktakeView::getCode).findFirst().orElse(null);
+        return toResponse(w, totals.isEmpty() ? null : totals.get(0), open);
     }
 
-    private static WarehouseResponse toResponse(Warehouse w, StockTotalView total) {
-        return total == null ? WarehouseResponse.of(w, 0, BigDecimal.ZERO)
-                : WarehouseResponse.of(w, total.getTotalQty(), total.getStockValue());
+    private static WarehouseResponse toResponse(Warehouse w, StockTotalView total, String openStocktakeCode) {
+        return total == null ? WarehouseResponse.of(w, openStocktakeCode, 0, BigDecimal.ZERO)
+                : WarehouseResponse.of(w, openStocktakeCode, total.getTotalQty(), total.getStockValue());
     }
 }
