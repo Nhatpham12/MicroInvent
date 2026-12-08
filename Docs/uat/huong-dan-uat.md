@@ -16,7 +16,7 @@ Windows cmd (máy dev, gateway ở cổng 8080):
 cd D:\MicroInvent\Backend
 set GATEWAY_URL=http://localhost:8080
 set ADMIN_PASSWORD=Admin@123
-set DEMO_PASSWORD=Demo@1234
+set DEMO_PASSWORD=<mật khẩu đã dùng khi chạy seed_demo.py>
 python deploy\uat\uat_check.py all --report ..\Docs\uat\ket-qua-uat-tu-dong.md
 ```
 
@@ -24,7 +24,7 @@ Trên VPS demo (qua Caddy, kiểm thêm HTTPS / HSTS):
 
 ```bash
 cd Backend
-GATEWAY_URL=https://demo.tenmien.vn ADMIN_PASSWORD=<BOOTSTRAP_ADMIN_PASSWORD> python3 deploy/uat/uat_check.py all \
+GATEWAY_URL=https://demo.tenmien.vn ADMIN_PASSWORD=<mật khẩu ADMIN> DEMO_PASSWORD=<DEMO_PASSWORD trong .env> python3 deploy/uat/uat_check.py all \
   --report ../Docs/uat/ket-qua-uat-tu-dong.md
 ```
 

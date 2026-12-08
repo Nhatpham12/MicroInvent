@@ -64,12 +64,14 @@ Mở `http://localhost:5173`. Màn nào chưa nối API thì dùng dữ liệu m
 với `VITE_API_MODE=api` (xem [Frontend/README.md](Frontend/README.md)).
 
 Tài khoản (profile `dev`): `admin / Admin@123`, `thukho / Thukho@123`, `banhang / Thukho@123`. Muốn có dữ liệu 3 kho
-(HN01, DN01, HCM01) và tài khoản theo vai trò (`quanly`, `ketoan`, `thukho.hn`, `banhang.hn`... mật khẩu `Demo@1234`):
+(HN01, DN01, HCM01) và tài khoản theo vai trò (`quanly`, `ketoan`, `thukho.hn`, `banhang.hn`..., mật khẩu chung tự đặt
+qua `DEMO_PASSWORD`, 8+ ký tự có chữ và số – repo không ghi sẵn mật khẩu nào):
 
 ```bat
 cd D:\MicroInvent\Backend
 set GATEWAY_URL=http://localhost:8080
 set ADMIN_PASSWORD=Admin@123
+set DEMO_PASSWORD=<mật khẩu tự đặt>
 python deploy\seed\seed_demo.py
 ```
 

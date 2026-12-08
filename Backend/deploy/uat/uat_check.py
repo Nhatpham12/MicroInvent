@@ -17,7 +17,7 @@ Biến môi trường:
     TENANT           mặc định tigernet
     ADMIN_USERNAME   mặc định admin
     ADMIN_PASSWORD   bắt buộc
-    DEMO_PASSWORD    mật khẩu tài khoản demo của seed_demo.py, mặc định Demo@1234
+    DEMO_PASSWORD    bắt buộc, mật khẩu tài khoản demo đã dùng khi chạy seed_demo.py
     PERF_REQUESTS    số request mỗi API (mặc định 200), PERF_CONCURRENCY số luồng song song (mặc định 10)
     P95_LIMIT_MS     ngưỡng p95 (mặc định 500)
 
@@ -47,7 +47,7 @@ GATEWAY = os.environ.get("GATEWAY_URL", "http://localhost:8080").rstrip("/")
 TENANT = os.environ.get("TENANT", "tigernet")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "Demo@1234")
+DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "")
 PERF_REQUESTS = int(os.environ.get("PERF_REQUESTS", "200"))
 PERF_CONCURRENCY = int(os.environ.get("PERF_CONCURRENCY", "10"))
 P95_LIMIT_MS = float(os.environ.get("P95_LIMIT_MS", "500"))
@@ -405,6 +405,8 @@ def main():
     args = ap.parse_args()
     if not ADMIN_PASSWORD:
         sys.exit("Thiếu ADMIN_PASSWORD")
+    if not DEMO_PASSWORD:
+        sys.exit("Thiếu DEMO_PASSWORD (mật khẩu tài khoản demo đã dùng khi chạy seed_demo.py)")
     rep = Report()
     if args.mode in ("security", "all"):
         security(rep)
