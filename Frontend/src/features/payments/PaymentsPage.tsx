@@ -6,6 +6,7 @@ import { useReceiptStore } from '../receipts/receiptStore'
 import {
   getPaymentCandidates,
   getPaymentLimit,
+  getPaymentSummary,
   paymentDirectionLabel,
   paymentMethodLabel,
   paymentReferenceLabel,
@@ -76,13 +77,7 @@ function PaymentsPage() {
     )
   }, [directionFilter, payments, query])
 
-  const actionable = candidates.filter((candidate) => candidate.actionable)
-  const receivables = actionable.filter((candidate) => candidate.direction === 'IN')
-    .reduce((sum, candidate) => sum + candidate.outstanding, 0)
-  const payables = actionable.filter((candidate) => candidate.direction === 'OUT')
-    .reduce((sum, candidate) => sum + candidate.outstanding, 0)
-  const overdue = actionable.filter((candidate) => candidate.dueDate && candidate.dueDate < localDateString())
-    .reduce((sum, candidate) => sum + candidate.outstanding, 0)
+  const summary = getPaymentSummary(candidates, localDateString())
   function openPayment(candidate: PaymentCandidate) {
     setSelected(candidate)
     setAmount(String(getPaymentLimit(candidate, 'BANK_TRANSFER')))
@@ -134,10 +129,10 @@ function PaymentsPage() {
         </div>
 
         <div className="payments-summary-grid">
-          <article><span>Phải thu</span><strong>{money(receivables)}</strong><small>Phiếu xuất còn số dư</small></article>
-          <article><span>Phải trả</span><strong>{money(payables)}</strong><small>Phiếu nhập và hoàn tiền</small></article>
-          <article><span>Quá hạn</span><strong>{money(overdue)}</strong><small>Chỉ tính chứng từ có hạn thanh toán</small></article>
-          <article><span>Trừ cọc khả dụng</span><strong>{money(candidates.filter((candidate) => candidate.refType === 'EXPORT_SLIP' && candidate.direction === 'IN').reduce((sum, candidate) => sum + candidate.depositAvailable, 0))}</strong><small>Chỉ áp dụng cho phiếu xuất</small></article>
+          <article><span>Phải thu</span><strong>{money(summary.receivables)}</strong><small>Phiếu xuất còn số dư</small></article>
+          <article><span>Phải trả</span><strong>{money(summary.payables)}</strong><small>Phiếu nhập còn nợ nhà cung cấp</small></article>
+          <article><span>Quá hạn</span><strong>{money(summary.overdue)}</strong><small>Chỉ tính công nợ có hạn thanh toán</small></article>
+          <article><span>Trừ cọc khả dụng</span><strong>{money(candidates.filter((candidate) => candidate.kind === 'DEBT' && candidate.refType === 'EXPORT_SLIP' && candidate.direction === 'IN').reduce((sum, candidate) => sum + candidate.depositAvailable, 0))}</strong><small>Chỉ áp dụng cho phiếu xuất</small></article>
         </div>
 
         <section aria-label="Bộ lọc thanh toán" className="payments-filter-card">
@@ -162,7 +157,7 @@ function PaymentsPage() {
         <section className="payments-card">
           <div aria-label="Nội dung tài chính" className="payments-tabs" role="tablist">
             <button aria-selected={tab === 'DEBTS'} className={tab === 'DEBTS' ? 'is-active' : ''} onClick={() => setTab('DEBTS')} role="tab" type="button">
-              Công nợ <span>{candidates.length}</span>
+              Khoản cần xử lý <span>{candidates.length}</span>
             </button>
             <button aria-selected={tab === 'HISTORY'} className={tab === 'HISTORY' ? 'is-active' : ''} onClick={() => setTab('HISTORY')} role="tab" type="button">
               Lịch sử giao dịch <span>{payments.length}</span>
@@ -173,7 +168,7 @@ function PaymentsPage() {
             <>
               <div className="payments-table-scroll">
                 <table className="payments-table">
-                  <thead><tr><th>Chứng từ</th><th>Đối tác</th><th>Loại</th><th>Chiều</th><th>Tổng chứng từ</th><th>Đã thanh toán</th><th>Còn lại</th><th>Hạn</th><th /></tr></thead>
+                  <thead><tr><th>Chứng từ</th><th>Đối tác</th><th>Khoản</th><th>Chiều</th><th>Tổng chứng từ</th><th>Đã thanh toán</th><th>Còn lại</th><th>Hạn</th><th /></tr></thead>
                   <tbody>
                     {debts.map((candidate) => {
                       const isOverdue = candidate.dueDate !== null && candidate.dueDate < localDateString()
@@ -181,7 +176,7 @@ function PaymentsPage() {
                         <tr key={`${candidate.refType}-${candidate.refId}-${candidate.direction}`}>
                           <td><strong>{candidate.code}</strong><small>{paymentReferenceLabel(candidate.refType)}</small></td>
                           <td>{candidate.counterparty}</td>
-                          <td>{paymentReferenceLabel(candidate.refType)}</td>
+                          <td>{candidate.kind === 'REFUND' ? 'Hoàn tiền' : 'Công nợ'}</td>
                           <td><span className={`payments-direction direction-${candidate.direction.toLowerCase()}`}>{paymentDirectionLabel(candidate.direction)}</span></td>
                           <td>{money(candidate.totalAmount)}</td>
                           <td>{money(candidate.paidAmount)}</td>
@@ -214,7 +209,7 @@ function PaymentsPage() {
                         <td>{payment.refCode}</td>
                         <td>{paymentReferenceLabel(payment.refType)}</td>
                         <td><span className={`payments-direction direction-${payment.direction.toLowerCase()}`}>{paymentDirectionLabel(payment.direction)}</span></td>
-                        <td>{paymentMethodLabel(payment.method)}</td>
+                        <td>{paymentMethodLabel(payment.method, payment.direction)}</td>
                         <td>{payment.bankRef || '—'}</td>
                         <td className="payments-outstanding">{money(payment.amount)}</td>
                         <td>{payment.createdBy}</td>
@@ -267,8 +262,10 @@ function PaymentsPage() {
                   }} value={method}>
                     <option value="BANK_TRANSFER">Chuyển khoản</option>
                     <option value="CASH">Tiền mặt</option>
-                    {selected.refType === 'EXPORT_SLIP' && selected.direction === 'IN' && selected.depositAvailable > 0 &&
-                      <option value="DEPOSIT_DEDUCT">Trừ cọc</option>}
+                    {selected.refType === 'EXPORT_SLIP' &&
+                      ((selected.direction === 'IN' && selected.depositAvailable > 0) ||
+                        (selected.direction === 'OUT' && selected.depositUsed > 0)) &&
+                      <option value="DEPOSIT_DEDUCT">{selected.direction === 'OUT' ? 'Hoàn cọc' : 'Trừ cọc'}</option>}
                   </select>
                 </label>
                 {method === 'BANK_TRANSFER' && (
@@ -281,7 +278,7 @@ function PaymentsPage() {
                   <span>Thời điểm thanh toán <b>*</b></span>
                   <input
                     max={maxPaidAt}
-                    min={localInputDateTime(new Date(selected.createdAt))}
+                    min={localInputDateTime(startOfDay(new Date(selected.createdAt)))}
                     onChange={(event) => setPaidAt(event.target.value)}
                     type="datetime-local"
                     value={paidAt}
@@ -307,6 +304,12 @@ function PaymentsPage() {
 
 function candidateCaption(refType: PaymentReferenceType, direction: PaymentDirection) {
   return `${paymentReferenceLabel(refType)} · ${paymentDirectionLabel(direction)}`
+}
+
+function startOfDay(date: Date) {
+  const start = new Date(date)
+  start.setHours(0, 0, 0, 0)
+  return start
 }
 
 export default PaymentsPage

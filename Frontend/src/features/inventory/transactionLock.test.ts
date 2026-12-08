@@ -97,4 +97,22 @@ describe('warehouse transaction controls', () => {
     expect(getExportAvailable(product.id, 1)).toBe(0)
     expect(getExportAvailable(product.id, 1, reservation.id)).toBe(available)
   })
+
+  it('blocks cancelling a confirmed export while its warehouse is locked', () => {
+    const stocktake = useStocktakeStore.getState().create({
+      warehouseId: 2,
+      productIds: [1],
+      lockTransactions: true,
+      note: '',
+    })
+    expect(stocktake.record).not.toBeNull()
+    useExportStore.setState((state) => ({
+      slips: state.slips.map((slip) => slip.id === 4
+        ? { ...slip, status: 'CONFIRMED', stockReserved: true, paidAmount: 0 }
+        : slip),
+    }))
+
+    expect(useExportStore.getState().setStatus(4, 'CANCELLED')).toContain('đang khóa')
+    expect(useExportStore.getState().slips.find((slip) => slip.id === 4)?.status).toBe('CONFIRMED')
+  })
 })

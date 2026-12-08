@@ -378,6 +378,15 @@ export const useExportStore = create<ExportStore>((set, get) => ({
     if (['CONFIRMED', 'EXPORTED'].includes(status) && getWarehouseTransactionLock(slip.warehouseId)) {
       return 'Kho đang khóa giao dịch để kiểm kê.'
     }
+    if (status === 'CANCELLED' && slip.status === 'CONFIRMED' && getWarehouseTransactionLock(slip.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
+    if (status === 'CANCELLED' && slip.status === 'EXPORTED') {
+      return 'Không thể hủy phiếu xuất đã xuất kho.'
+    }
+    if (status === 'CANCELLED' && slip.paidAmount > 0) {
+      return 'Không thể hủy phiếu xuất đã có thanh toán.'
+    }
     if (status === 'CONFIRMED' && getExportShortages(slip.lines, slip.warehouseId, id).length > 0) {
       return 'Kho xuất không còn đủ tồn khả dụng vì hàng đã được giữ cho phiếu khác.'
     }

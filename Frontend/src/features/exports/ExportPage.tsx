@@ -11,7 +11,7 @@ import {
   getExportAvailable,
   useExportStore,
 } from './exportStore'
-import { useStocktakeStore } from '../stocktakes/stocktakeStore'
+import { selectWarehouseTransactionLock, useStocktakeStore } from '../stocktakes/stocktakeStore'
 import type {
   DeliveryMethod,
   ExportInput,
@@ -303,11 +303,9 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
   const update = useExportStore((state) => state.update)
   const setStatus = useExportStore((state) => state.setStatus)
   const [warehouseId, setWarehouseId] = useState(slip?.warehouseId ?? exportWarehouses[0].id)
-  const warehouseLock = useStocktakeStore((state) => state.stocktakes.find((item) =>
-    item.warehouseId === warehouseId &&
-    item.lockTransactions &&
-    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
-  ))
+  const warehouseLock = useStocktakeStore((state) =>
+    selectWarehouseTransactionLock(state.stocktakes, warehouseId),
+  )
   const [customerId, setCustomerId] = useState(slip?.customerId ? String(slip.customerId) : '')
   const [exportType, setExportType] = useState<ExportType>(slip?.exportType ?? 'SALE')
   const [salesUserId, setSalesUserId] = useState(slip?.salesUserId ?? mockSessionUser.id)
@@ -657,11 +655,9 @@ function ExportFormPage({ slip }: ExportFormPageProps) {
 
 function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.getState>['slips'][number] }) {
   const setStatus = useExportStore((state) => state.setStatus)
-  const warehouseLocked = useStocktakeStore((state) => state.stocktakes.some((item) =>
-    item.warehouseId === slip.warehouseId &&
-    item.lockTransactions &&
-    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
-  ))
+  const warehouseLocked = useStocktakeStore((state) =>
+    Boolean(selectWarehouseTransactionLock(state.stocktakes, slip.warehouseId)),
+  )
   const navigate = useNavigate()
 
   function confirmStatus(status: ExportStatus, prompt: string) {
@@ -693,7 +689,7 @@ function ExportDetailPage({ slip }: { slip: ReturnType<typeof useExportStore.get
           <div className="export-detail-actions">
             <button className="export-button export-button-secondary" onClick={() => window.print()} type="button">In PDF</button>
             {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-secondary" disabled={!canEditOrCancel} onClick={() => navigate(`/exports/${slip.id}/edit`)} title={canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi chỉnh sửa.'} type="button">Sửa phiếu</button>}
-            {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-danger" disabled={!canEditOrCancel} onClick={() => confirmStatus('CANCELLED', 'Bạn có chắc muốn hủy phiếu xuất này?')} title={canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>}
+            {['PENDING', 'CONFIRMED'].includes(slip.status) && <button className="export-button export-button-danger" disabled={!canEditOrCancel || (slip.status === 'CONFIRMED' && warehouseLocked)} onClick={() => confirmStatus('CANCELLED', 'Bạn có chắc muốn hủy phiếu xuất này?')} title={slip.status === 'CONFIRMED' && warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : canEditOrCancel ? undefined : 'Phiếu đã thu tiền; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>}
             {slip.status === 'PENDING' && <button className="export-button export-button-primary" disabled={!slip.stockReserved || warehouseLocked} onClick={() => confirmStatus('CONFIRMED', 'Xác nhận phiếu xuất?')} title={warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : undefined} type="button">Xác nhận</button>}
             {slip.status === 'CONFIRMED' && <button className="export-button export-button-primary" disabled={warehouseLocked} onClick={() => confirmStatus('EXPORTED', 'Xác nhận đã xuất hàng khỏi kho?')} title={warehouseLocked ? 'Kho đang khóa giao dịch để kiểm kê.' : undefined} type="button">Xuất kho</button>}
           </div>

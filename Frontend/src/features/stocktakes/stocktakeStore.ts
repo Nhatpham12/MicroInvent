@@ -288,12 +288,16 @@ export const useStocktakeStore = create<StocktakeStore>((set, get) => ({
 }))
 
 export const stocktakeWarehouses = warehouseSeed
-export function getWarehouseTransactionLock(warehouseId: number) {
-  return useStocktakeStore.getState().stocktakes.find((item) =>
+export function selectWarehouseTransactionLock(stocktakes: Stocktake[], warehouseId: number) {
+  return stocktakes.find((item) =>
     item.warehouseId === warehouseId &&
     item.lockTransactions &&
     ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
   ) ?? null
+}
+
+export function getWarehouseTransactionLock(warehouseId: number) {
+  return selectWarehouseTransactionLock(useStocktakeStore.getState().stocktakes, warehouseId)
 }
 
 export const stocktakeProducts = products.map((product) => ({

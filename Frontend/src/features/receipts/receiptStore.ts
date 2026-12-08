@@ -205,9 +205,15 @@ export const useReceiptStore = create<ReceiptStore>((set, get) => ({
     if (status === 'CONFIRMED' && getWarehouseTransactionLock(receipt.warehouseId)) {
       return 'Kho đang khóa giao dịch để kiểm kê.'
     }
+    if (status === 'CANCELLED' && receipt.paidAmount > 0) {
+      return 'Không thể hủy phiếu nhập đã có thanh toán.'
+    }
+    if (status === 'CANCELLED' && receipt.status === 'CONFIRMED' && getWarehouseTransactionLock(receipt.warehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
     set((state) => ({
       receipts: state.receipts.map((receipt) =>
-        receipt.id === id && (status !== 'CANCELLED' || receipt.paidAmount === 0)
+        receipt.id === id
           ? {
               ...receipt,
               status,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { useStocktakeStore } from '../stocktakes/stocktakeStore'
 import { salesReturnRemainingQty, useSalesReturnStore } from './salesReturnStore'
 
 function createReturn(qty: number, exportSlipId = 4, refundAmount = 0) {
@@ -27,12 +28,17 @@ function createReturn(qty: number, exportSlipId = 4, refundAmount = 0) {
 }
 
 describe('sales returns', () => {
+  let initialStocktakes: ReturnType<typeof useStocktakeStore.getState>['stocktakes']
+
   beforeEach(() => {
+    initialStocktakes = useStocktakeStore.getState().stocktakes
     useSalesReturnStore.setState({ returns: [] })
+    useStocktakeStore.setState({ stocktakes: [] })
   })
 
   afterEach(() => {
     useSalesReturnStore.setState({ returns: [] })
+    useStocktakeStore.setState({ stocktakes: initialStocktakes })
   })
 
   it('reduces returnable quantity only after completing a draft', () => {
@@ -70,6 +76,30 @@ describe('sales returns', () => {
 
     expect(result.record).toBeNull()
     expect(result.error).toContain('chính sách đổi/trả')
+  })
+
+  it('rejects fractional return quantities instead of silently accepting them', () => {
+    const result = createReturn(1.5)
+
+    expect(result.record).toBeNull()
+    expect(result.error).toContain('Số lượng trả')
+  })
+
+  it('blocks completing a return into a warehouse locked for stocktaking', () => {
+    const result = createReturn(1)
+    expect(result.record).not.toBeNull()
+    if (!result.record) throw new Error('A return draft should be created.')
+
+    const stocktake = useStocktakeStore.getState().create({
+      warehouseId: result.record.returnWarehouseId,
+      productIds: [],
+      lockTransactions: true,
+      note: '',
+    })
+    expect(stocktake.record).not.toBeNull()
+
+    expect(useSalesReturnStore.getState().complete(result.record.id)).toContain('khóa giao dịch')
+    expect(useSalesReturnStore.getState().returns[0].status).toBe('DRAFT')
   })
 
   it('rejects an exchange without a linked replacement export slip', () => {

@@ -122,11 +122,17 @@ function SalesReturnPage() {
       setFormError('Vui lòng nhập lý do đổi/trả.')
       return
     }
-    const lines: SalesReturnLine[] = sourceSlip.lines.flatMap((line, index) => {
+    const lines: SalesReturnLine[] = []
+    for (const [index, line] of sourceSlip.lines.entries()) {
       const draft = lineDrafts[index]
-      const qty = Number(draft?.qty)
-      if (!Number.isInteger(qty) || qty < 1) return []
-      return [{
+      const rawQty = draft?.qty.trim() ?? ''
+      if (!rawQty) continue
+      const qty = Number(rawQty)
+      if (!Number.isInteger(qty) || qty < 1) {
+        setFormError(`Số lượng trả của ${line.productName} phải là số nguyên lớn hơn 0.`)
+        return
+      }
+      lines.push({
         exportLineIndex: index,
         productId: line.productId,
         productCode: line.productCode,
@@ -136,8 +142,8 @@ function SalesReturnPage() {
         qty,
         serials: parseSerials(draft?.serialText ?? ''),
         condition: draft?.condition ?? 'GOOD',
-      }]
-    })
+      })
+    }
     if (!lines.length) {
       setFormError('Nhập số lượng trả cho ít nhất một sản phẩm.')
       return

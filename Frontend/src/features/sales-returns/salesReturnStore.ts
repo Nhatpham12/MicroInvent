@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
 import { useExportStore } from '../exports/exportStore'
+import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
 
 export type SalesReturnType = 'RETURN' | 'EXCHANGE_HIGHER_EQUAL' | 'EXCHANGE_LOWER'
@@ -199,6 +200,9 @@ export const useSalesReturnStore = create<SalesReturnStore>((set, get) => ({
     if (!record || record.status !== 'DRAFT') return 'Chỉ có thể hoàn tất phiếu trả đang ở trạng thái nháp.'
     const sourceSlip = getSourceSlip(record.exportSlipId)
     if (!sourceSlip || sourceSlip.status !== 'EXPORTED') return 'Phiếu xuất gốc không còn đủ điều kiện trả hàng.'
+    if (getWarehouseTransactionLock(record.returnWarehouseId)) {
+      return 'Kho đang khóa giao dịch để kiểm kê.'
+    }
     for (const line of record.lines) {
       const sourceLine = sourceSlip.lines[line.exportLineIndex]
       if (!sourceLine || line.qty > sourceLine.qty - alreadyReturnedQuantity(get().returns, sourceSlip.id, line.exportLineIndex)) {

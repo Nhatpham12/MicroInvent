@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AppShell } from '../../components/AppShell'
-import { useStocktakeStore } from '../stocktakes/stocktakeStore'
+import { selectWarehouseTransactionLock, useStocktakeStore } from '../stocktakes/stocktakeStore'
 import {
   receiptPartners,
   receiptProducts,
@@ -220,11 +220,9 @@ function ReceiptFormPage({ receipt }: { receipt?: Receipt }) {
   const setStatus = useReceiptStore((state) => state.setStatus)
   const [sourceType, setSourceType] = useState<ReceiptSourceType>(receipt?.sourceType ?? 'SUPPLIER')
   const [warehouseId, setWarehouseId] = useState(String(receipt?.warehouseId ?? ''))
-  const warehouseLock = useStocktakeStore((state) => state.stocktakes.find((item) =>
-    item.warehouseId === Number(warehouseId) &&
-    item.lockTransactions &&
-    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
-  ))
+  const warehouseLock = useStocktakeStore((state) =>
+    selectWarehouseTransactionLock(state.stocktakes, Number(warehouseId)),
+  )
   const [supplierId, setSupplierId] = useState(String(receipt?.supplierId ?? ''))
   const [customerId, setCustomerId] = useState(String(receipt?.customerId ?? ''))
   const [receiptDate, setReceiptDate] = useState(receipt?.receiptDate ?? currentLocalDateTime())
@@ -568,15 +566,17 @@ function createEmptyLine(): ReceiptLine {
 
 function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
   const setStatus = useReceiptStore((state) => state.setStatus)
-  const warehouseLocked = useStocktakeStore((state) => state.stocktakes.some((item) =>
-    item.warehouseId === receipt.warehouseId &&
-    item.lockTransactions &&
-    ['DRAFT', 'COUNTING', 'PENDING_APPROVAL'].includes(item.status),
-  ))
+  const warehouseLocked = useStocktakeStore((state) =>
+    Boolean(selectWarehouseTransactionLock(state.stocktakes, receipt.warehouseId)),
+  )
   const navigate = useNavigate()
   const confirmed = receipt.status === 'CONFIRMED'
   const cancelled = receipt.status === 'CANCELLED'
   const canEditOrCancel = receipt.paidAmount === 0 && !cancelled
+  const canCancel = canEditOrCancel && !(confirmed && warehouseLocked)
+  const cancelDisabledReason = confirmed && warehouseLocked
+    ? 'Kho đang khóa giao dịch để kiểm kê.'
+    : 'Phiếu đã có thanh toán; cần hoàn tiền trước khi hủy.'
   return (
     <AppShell activePath="/receipts">
       <div className="receipt-page">
@@ -593,9 +593,10 @@ function ReceiptDetailPage({ receipt }: { receipt: Receipt }) {
                   ? 'Hủy phiếu nhập đã xác nhận? Tồn kho sẽ được hoàn tác.'
                   : 'Hủy phiếu nhập nháp này?'
                 if (window.confirm(message)) {
-                  setStatus(receipt.id, 'CANCELLED')
+                  const error = setStatus(receipt.id, 'CANCELLED')
+                  if (error) window.alert(error)
                 }
-              }} disabled={!canEditOrCancel} title={canEditOrCancel ? undefined : 'Phiếu đã có thanh toán; cần hoàn tiền trước khi hủy.'} type="button">Hủy phiếu</button>
+              }} disabled={!canCancel} title={canCancel ? undefined : cancelDisabledReason} type="button">Hủy phiếu</button>
             )}
             {!cancelled && (
               <>

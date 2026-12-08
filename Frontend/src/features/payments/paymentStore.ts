@@ -8,6 +8,7 @@ import type { Receipt } from '../receipts/receiptStore'
 export type PaymentReferenceType = 'RECEIPT' | 'EXPORT_SLIP'
 export type PaymentDirection = 'IN' | 'OUT'
 export type PaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'DEPOSIT_DEDUCT'
+export type PaymentCandidateKind = 'DEBT' | 'REFUND'
 
 export type PaymentRecord = {
   id: number
@@ -26,6 +27,7 @@ export type PaymentRecord = {
 }
 
 export type PaymentCandidate = {
+  kind: PaymentCandidateKind
   refType: PaymentReferenceType
   refId: number
   code: string
@@ -37,6 +39,7 @@ export type PaymentCandidate = {
   dueDate: string | null
   createdAt: string
   depositAvailable: number
+  depositUsed: number
   cashRefundAvailable: number
   actionable: boolean
   actionNote: string
@@ -65,7 +68,9 @@ export function getPaymentCandidates(
 ): PaymentCandidate[] {
   const candidates: PaymentCandidate[] = [
     ...receipts
-      .filter((receipt) => receipt.sourceType === 'SUPPLIER' && receipt.status === 'CONFIRMED')
+      .filter((receipt) =>
+        receipt.sourceType === 'SUPPLIER' && ['CONFIRMED', 'CANCELLED'].includes(receipt.status),
+      )
       .flatMap((receipt) => {
         const receiptPayments = payments.filter((payment) => payment.refType === 'RECEIPT' && payment.refId === receipt.id)
         const refundedBySupplier = receiptPayments
@@ -83,25 +88,26 @@ export function getPaymentCandidates(
           dueDate: null,
           createdAt: receipt.createdAt,
           depositAvailable: 0,
+          depositUsed: 0,
           cashRefundAvailable: 0,
+          actionable: canPaySupplier,
+          actionNote: canPaySupplier ? '' : 'Chỉ kế toán, quản lý hoặc quản trị viên mới được ghi nhận thanh toán phiếu nhập.',
         }
         return [
-          {
+          ...(receipt.status === 'CONFIRMED' ? [{
             ...base,
+            kind: 'DEBT' as const,
             direction: 'OUT' as const,
             outstanding: Math.max(0, receipt.totalAmount - receipt.paidAmount),
-            actionable: canPaySupplier,
-            actionNote: canPaySupplier ? '' : 'Chỉ kế toán, quản lý hoặc quản trị viên mới được chi tiền cho nhà cung cấp.',
-          },
-          {
+          }] : []),
+          ...(receipt.paidAmount > 0 ? [{
             ...base,
+            kind: 'REFUND' as const,
             direction: 'IN' as const,
             totalAmount: totalPaidToSupplier,
             paidAmount: refundedBySupplier,
             outstanding: receipt.paidAmount,
-            actionable: true,
-            actionNote: '',
-          },
+          }] : []),
         ]
       }),
     ...exports
@@ -111,10 +117,17 @@ export function getPaymentCandidates(
         const depositCollected = slipPayments
           .filter((payment) => payment.direction === 'IN' && payment.method === 'DEPOSIT_DEDUCT')
           .reduce((sum, payment) => sum + payment.amount, 0)
-        const totalRefunded = slipPayments
-          .filter((payment) => payment.direction === 'OUT')
+        const depositReturned = slipPayments
+          .filter((payment) => payment.direction === 'OUT' && payment.method === 'DEPOSIT_DEDUCT')
           .reduce((sum, payment) => sum + payment.amount, 0)
-        const cashRefundAvailable = Math.max(0, slip.paidAmount)
+        const cashCollected = slipPayments
+          .filter((payment) => payment.direction === 'IN' && payment.method !== 'DEPOSIT_DEDUCT')
+          .reduce((sum, payment) => sum + payment.amount, 0)
+        const cashReturned = slipPayments
+          .filter((payment) => payment.direction === 'OUT' && payment.method !== 'DEPOSIT_DEDUCT')
+          .reduce((sum, payment) => sum + payment.amount, 0)
+        const depositUsed = Math.max(0, depositCollected - depositReturned)
+        const cashRefundAvailable = Math.max(0, cashCollected - cashReturned)
         const base = {
           refType: 'EXPORT_SLIP' as const,
           refId: slip.id,
@@ -124,19 +137,22 @@ export function getPaymentCandidates(
           paidAmount: slip.paidAmount,
           dueDate: slip.dueDate || null,
           createdAt: slip.createdAt,
-          depositAvailable: Math.max(0, slip.depositAmount - depositCollected - totalRefunded),
+          depositAvailable: Math.max(0, slip.depositAmount - depositUsed),
+          depositUsed,
           cashRefundAvailable,
           actionable: true,
           actionNote: '',
         }
         const payable = ['CONFIRMED', 'EXPORTED'].includes(slip.status)
-          ? [{ ...base, direction: 'IN' as const, outstanding: Math.max(0, slip.totalAmount - slip.paidAmount) }]
+          ? [{ ...base, kind: 'DEBT' as const, direction: 'IN' as const, outstanding: Math.max(0, slip.totalAmount - slip.paidAmount) }]
           : []
-        const refundable = cashRefundAvailable > 0
+        const canRefund = ['CONFIRMED', 'EXPORTED', 'CANCELLED'].includes(slip.status)
+        const refundable = canRefund && cashRefundAvailable + depositUsed > 0
           ? [{
               ...base,
+              kind: 'REFUND' as const,
               direction: 'OUT' as const,
-              outstanding: cashRefundAvailable,
+              outstanding: cashRefundAvailable + depositUsed,
             }]
           : []
         return [...payable, ...refundable]
@@ -165,11 +181,26 @@ export function getPaymentLimit(candidate: PaymentCandidate, method: PaymentMeth
       return Math.min(candidate.outstanding, candidate.depositAvailable)
     }
     if (candidate.direction === 'OUT') {
-      return method === 'DEPOSIT_DEDUCT' ? 0 : candidate.cashRefundAvailable
+      return method === 'DEPOSIT_DEDUCT' ? candidate.depositUsed : candidate.cashRefundAvailable
     }
     return candidate.outstanding
   }
   return method === 'DEPOSIT_DEDUCT' ? 0 : candidate.outstanding
+}
+
+export function getPaymentSummary(candidates: PaymentCandidate[], currentDate: string) {
+  const debts = candidates.filter((candidate) => candidate.kind === 'DEBT' && candidate.actionable)
+  return {
+    receivables: debts
+      .filter((candidate) => candidate.direction === 'IN')
+      .reduce((sum, candidate) => sum + candidate.outstanding, 0),
+    payables: debts
+      .filter((candidate) => candidate.direction === 'OUT')
+      .reduce((sum, candidate) => sum + candidate.outstanding, 0),
+    overdue: debts
+      .filter((candidate) => candidate.dueDate && candidate.dueDate < currentDate)
+      .reduce((sum, candidate) => sum + candidate.outstanding, 0),
+  }
 }
 
 export const usePaymentStore = create<PaymentStore>((set, get) => ({
@@ -188,11 +219,15 @@ export const usePaymentStore = create<PaymentStore>((set, get) => ({
     }
     const paidAt = new Date(input.paidAt)
     if (!Number.isFinite(paidAt.getTime())) return { record: null, error: 'Ngày thanh toán không hợp lệ.' }
+    if (paidAt.getFullYear() < 2000) return { record: null, error: 'Năm thanh toán phải từ 2000 trở đi.' }
     const now = new Date()
     if (paidAt.getTime() > now.getTime() + 5 * 60_000) {
       return { record: null, error: 'Ngày thanh toán không được quá 5 phút trong tương lai.' }
     }
-    if (paidAt.getTime() < new Date(candidate.createdAt).getTime()) {
+    const createdAt = new Date(candidate.createdAt)
+    const paymentDay = `${paidAt.getFullYear()}-${String(paidAt.getMonth() + 1).padStart(2, '0')}-${String(paidAt.getDate()).padStart(2, '0')}`
+    const createdDay = `${createdAt.getFullYear()}-${String(createdAt.getMonth() + 1).padStart(2, '0')}-${String(createdAt.getDate()).padStart(2, '0')}`
+    if (paymentDay < createdDay) {
       return { record: null, error: 'Ngày thanh toán không được trước ngày lập chứng từ.' }
     }
     if (input.method === 'DEPOSIT_DEDUCT' && candidate.refType !== 'EXPORT_SLIP') {
@@ -250,8 +285,8 @@ export function paymentDirectionLabel(direction: PaymentDirection) {
   return direction === 'IN' ? 'Thu vào' : 'Chi ra'
 }
 
-export function paymentMethodLabel(method: PaymentMethod) {
+export function paymentMethodLabel(method: PaymentMethod, direction?: PaymentDirection) {
   if (method === 'CASH') return 'Tiền mặt'
-  if (method === 'DEPOSIT_DEDUCT') return 'Trừ cọc'
+  if (method === 'DEPOSIT_DEDUCT') return direction === 'OUT' ? 'Hoàn cọc' : 'Trừ cọc'
   return 'Chuyển khoản'
 }
