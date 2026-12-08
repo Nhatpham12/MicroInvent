@@ -102,11 +102,20 @@ class ReportDocumentBuilderTest {
     }
 
     @Test
+    void truncatedRentalReportIsFlaggedInFile() {
+        BigDecimal z = BigDecimal.ZERO;
+        when(ops.rentals(any(), any(), any(), any(), any())).thenReturn(new OperationsReportService.RentalReport(D,
+                D, new OperationsReportService.RentalSummary(0, 0, 0, 0, 0, z, z, z, z, z, z), List.of(), true));
+        ReportDocument doc = builder.build(ReportExportType.RENTALS, ExportParams.EMPTY);
+        assertThat(doc.meta()).anyMatch(m -> m.label().equals("Lưu ý") && m.value().contains("2000 hợp đồng"));
+    }
+
+    @Test
     void transfersListItemsWithDifference() {
         ReportSourceClients.Transfer tr = new ReportSourceClients.Transfer(4, "CK0004", "DISCREPANCY", 1, 2,
                 LocalDateTime.of(2026, 11, 28, 8, 0), null, D, null, new BigDecimal("1000"));
         ReportSourceClients.TransferItem item = new ReportSourceClients.TransferItem(4, 5, "SP05", "Chuột", 10, 8);
-        when(ops.transfers(any(), any(), any(), any(), any(), any(), any(), eq(3))).thenReturn(
+        when(ops.transfers(any(), any(), any(), any(), any(), any(), any(), isNull())).thenReturn(
                 new OperationsReportService.TransferReport(D, D, new OperationsReportService.TransferSummary(1, 0,
                         0, 1, Map.of("DISCREPANCY", 1), 10, 8), List.of(new OperationsReportService.TransferRow(tr,
                                 "HN01", "HCM01", true, List.of(item)))));

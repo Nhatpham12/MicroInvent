@@ -181,7 +181,7 @@ public class PaymentService {
         Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
         audit.recordCreated(p, slip.code(), slip.warehouseId());
         BigDecimal paid = slip.paidAmount().add(p.signedFor(Payment.Direction.IN));
-        String status = paymentStatus(slip.totalAmount(), paid);
+        String status = paymentStatus(slip.totalAmount(), paid, slip.returnedCredit());
         documents.updateSlipPayment(slip.id(), paid, status);
         BigDecimal depositUsed = deposit ? slip.depositUsed().add(p.signedFor(Payment.Direction.IN))
                 : slip.depositUsed();
@@ -192,7 +192,8 @@ public class PaymentService {
     private static PaymentResult.Document slipDocument(SalesDocumentDao.SlipRow slip, BigDecimal paid, String status,
             BigDecimal depositRemaining) {
         return new PaymentResult.Document(Payment.RefType.EXPORT_SLIP, slip.id(), slip.code(), slip.warehouseId(),
-                slip.totalAmount(), paid, slip.totalAmount().subtract(paid).max(BigDecimal.ZERO), status,
+                slip.totalAmount(), paid, slip.totalAmount().subtract(paid).subtract(slip.returnedCredit())
+                        .max(BigDecimal.ZERO), status,
                 depositRemaining);
     }
 
@@ -276,7 +277,8 @@ public class PaymentService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiếu xuất"));
             checkAccess(slip.warehouseId());
             return new PaymentResult(PaymentResponse.of(p), slipDocument(slip, slip.paidAmount(),
-                    paymentStatus(slip.totalAmount(), slip.paidAmount()), slip.depositRemaining()));
+                    paymentStatus(slip.totalAmount(), slip.paidAmount(), slip.returnedCredit()),
+                    slip.depositRemaining()));
         }
         ProcurementClient.ReceiptInfo receipt = downstream(() -> procurement.info(p.getRefId())).data();
         checkAccess(receipt.warehouseId());
@@ -341,10 +343,16 @@ public class PaymentService {
     }
 
     static String paymentStatus(BigDecimal total, BigDecimal paid) {
-        if (paid.signum() <= 0) {
+        return paymentStatus(total, paid, BigDecimal.ZERO);
+    }
+
+    /** Đã thu + giảm trừ do đổi / trả (credit) đủ tổng → PAID; có một phần → PARTIAL. */
+    static String paymentStatus(BigDecimal total, BigDecimal paid, BigDecimal credit) {
+        BigDecimal settled = paid.add(credit);
+        if (settled.signum() <= 0) {
             return "UNPAID";
         }
-        return paid.compareTo(total) >= 0 ? "PAID" : "PARTIAL";
+        return settled.compareTo(total) >= 0 ? "PAID" : "PARTIAL";
     }
 
     static void checkAccess(Integer warehouseId) {

@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -96,15 +97,15 @@ public class ExportJobService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Không có quyền xuất " + type.title().toLowerCase());
         }
         ExportParams params = parseParams(req.params());
+        ReportDocumentBuilder.validate(type, params, LocalDate.now(clock));
         ReportScope.of(params.warehouseIds()); // kho không có quyền → 403 ngay, không tạo job
         int userId = userId(user);
-        if (dao.countActive(userId) >= props.maxActivePerUser()) {
-            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "Đang có " + props.maxActivePerUser()
-                    + " file chờ xuất, vui lòng đợi xong rồi xuất tiếp");
-        }
         String tenant = TenantContext.get();
         String paramsJson = toJson(req.params() == null ? Map.of() : req.params());
-        long id = dao.insert(type.name(), paramsJson, format.name(), userId, now());
+        dao.ensureUserLockRow(userId);
+        long id = dao.insertIfBelowLimit(props.maxActivePerUser(), type.name(), paramsJson, format.name(), userId,
+                now()).orElseThrow(() -> new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "Đang có "
+                        + props.maxActivePerUser() + " file chờ xuất, vui lòng đợi xong rồi xuất tiếp"));
         try {
             executor.execute(() -> runInContext(id, tenant, user, type, format, params));
         } catch (TaskRejectedException ex) {

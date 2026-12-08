@@ -1,7 +1,7 @@
 # Deploy demo trên VPS (T52) – dùng KÈM docker-compose.yml:
 #   cp deploy/.env.prod.example .env   # rồi điền DOMAIN, khóa bí mật, mật khẩu
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile seed run --rm seed   # dữ liệu demo
+#   docker compose -p microinvent-prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#   docker compose -p microinvent-prod -f docker-compose.yml -f docker-compose.prod.yml --profile seed run --rm seed   # dữ liệu demo
 # (hoặc gọn hơn: ./deploy/deploy.sh up | seed | logs | ps | down). Hướng dẫn đầy đủ: Docs/deploy/huong-dan-deploy.md
 #
 # Khác bản dev:
@@ -69,6 +69,9 @@ services:
   web:
     build:
       context: ../Frontend
+      args:
+        # Đặt VITE_API_MODE=api trong .env khi FE (màn đăng nhập) đã gọi API thật; mặc định FE dùng dữ liệu mẫu.
+        VITE_API_MODE: ${VITE_API_MODE:-mock}
     image: microinvent/web
     restart: unless-stopped
     environment:
@@ -94,8 +97,10 @@ services:
       GATEWAY_URL: http://api-gateway:8080
       TENANT: ${DEFAULT_TENANT:-tigernet}
       ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Đặt BOOTSTRAP_ADMIN_PASSWORD trong .env}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo@1234}
+      # Không dùng ":?" ở đây: Compose kiểm biến của mọi service kể cả profile seed, nên sau khi xóa
+      # BOOTSTRAP_ADMIN_PASSWORD khỏi .env thì "up" vẫn chạy. seed_demo.py tự báo lỗi nếu thiếu.
+      ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       PYTHONUNBUFFERED: "1"
     volumes:
       - ./deploy/seed:/seed:ro

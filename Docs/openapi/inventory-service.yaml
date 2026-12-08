@@ -371,6 +371,9 @@ paths:
     get:
       tags: [Stock]
       summary: Sản phẩm dưới ngưỡng theo kho và toàn hệ thống (SRS 3.9)
+      description: >-
+        Ngưỡng riêng của kho được ưu tiên, không đặt riêng thì dùng ngưỡng chung của sản phẩm (catalog). catalog-service
+        lỗi thì danh sách chỉ theo ngưỡng riêng và `meta.generalThresholdUnavailable = true`.
       parameters:
         - { name: warehouseId, in: query, schema: { type: integer } }
       responses:
@@ -390,6 +393,10 @@ paths:
                             - properties:
                                 minStock: { type: integer }
                                 shortage: { type: integer }
+                      meta:
+                        type: object
+                        properties:
+                          generalThresholdUnavailable: { type: boolean }
 
   /api/v1/stocks/movements:
     get:
@@ -570,20 +577,29 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   # ------------------------------------------------------------------ Kiểm kê
+  # Theo code W8 (T43). Quyền kho kiểm ở server theo kho của phiếu (403 WAREHOUSE_FORBIDDEN). Sai trạng thái → 409.
+  # Mỗi kho chỉ 1 phiếu đang mở (DRAFT / COUNTING / PENDING_APPROVAL). Kho đang khóa kiểm kê: nhập / xuất / giữ / chuyển → 409.
   /api/v1/stocktakes:
     get:
       tags: [Stocktakes]
-      summary: Danh sách phiếu kiểm kê
+      summary: Danh sách phiếu kiểm kê (ADMIN, MANAGER, STOREKEEPER) – trong phạm vi kho được gán
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Size'
+        - { name: sort, in: query, schema: { type: string }, description: 'id | code | status | startedAt | completedAt | createdAt; mặc định id,desc' }
         - { name: warehouseId, in: query, schema: { type: integer } }
         - { name: status, in: query, schema: { $ref: '#/components/schemas/StocktakeStatus' } }
       responses:
         '200': { $ref: '#/components/responses/Ok' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Stocktakes]
-      summary: Lập phiếu kiểm kê (snapshot tồn, tùy chọn khóa giao dịch kho)
+      summary: Lập phiếu kiểm kê (STOREKEEPER, MANAGER) – chụp tồn, tùy chọn khóa giao dịch kho
+      description: |
+        Chụp `systemQty` = tồn thực (gồm hàng giữ / hỏng, không gồm hàng đang chuyển đến) của từng sản phẩm.
+        `productIds` trống = toàn kho (sản phẩm đang có tồn thực). `lockTransactions = true`: kho khóa giao dịch tới khi duyệt / hủy.
+        Mã `PKK-yyyy-nnnn`, trạng thái DRAFT.
       requestBody:
         required: true
         content:
@@ -593,24 +609,43 @@ paths:
               required: [warehouseId]
               properties:
                 warehouseId: { type: integer }
-                productIds: { type: array, items: { type: integer }, description: Bỏ trống = toàn kho }
+                productIds: { type: array, maxItems: 1000, items: { type: integer }, description: Bỏ trống = toàn kho }
                 lockTransactions: { type: boolean, default: false }
-                note: { type: string }
+                note: { type: string, maxLength: 2000 }
       responses:
         '201': { $ref: '#/components/responses/Stocktake' }
+        '400':
+          description: Thiếu kho, sản phẩm không tồn tại
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Kho không hoạt động, đã có phiếu kiểm kê đang mở, hoặc kho không có hàng
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /api/v1/stocktakes/{id}:
     get:
       tags: [Stocktakes]
-      summary: Chi tiết phiếu + chênh lệch
+      summary: Chi tiết phiếu + chênh lệch (ADMIN, MANAGER, STOREKEEPER)
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
         '200': { $ref: '#/components/responses/Stocktake' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/stocktakes/{id}/items:
     put:
       tags: [Stocktakes]
-      summary: Nhập số lượng thực tế / serial quét được
+      summary: Nhập số lượng thực tế / serial quét được (STOREKEEPER) → COUNTING
+      description: |
+        Chỉ ghi các dòng gửi lên (gửi lại thì ghi đè). Mỗi dòng ghi lại `systemQty` = tồn thực lúc đếm (và serial đang ở
+        kho lúc đếm) – phiếu không khóa kho vẫn có giao dịch từ lúc lập phiếu. Hàng không serial: bắt buộc `actualQty`.
+        Hàng có serial: bắt buộc `scannedSerials` (rỗng = đếm được 0), số đếm = số serial; serial phải đang ở kho
+        này hoặc đã ghi nhận mất (LOST), không lặp giữa các dòng. Sai → 400.
       parameters: [{ $ref: '#/components/parameters/Id' }]
       requestBody:
         required: true
@@ -622,40 +657,61 @@ paths:
               properties:
                 items:
                   type: array
+                  maxItems: 1000
                   items:
                     type: object
                     required: [productId]
                     properties:
                       productId: { type: integer }
-                      actualQty: { type: integer, minimum: 0 }
-                      scannedSerials: { type: array, items: { type: string } }
-                      note: { type: string }
+                      actualQty: { type: integer, minimum: 0, maximum: 1000000 }
+                      scannedSerials: { type: array, maxItems: 10000, items: { type: string, maxLength: 100 } }
+                      note: { type: string, maxLength: 255 }
       responses:
         '200': { $ref: '#/components/responses/Stocktake' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/v1/stocktakes/{id}/submit:
     post:
       tags: [Stocktakes]
-      summary: Gửi duyệt
+      summary: Gửi duyệt (STOREKEEPER) → PENDING_APPROVAL; còn dòng chưa đếm → 400
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
         '200': { $ref: '#/components/responses/Stocktake' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/v1/stocktakes/{id}/approve:
     post:
       tags: [Stocktakes]
-      summary: Duyệt → tạo điều chỉnh tồn (movement ADJUST), mở khóa kho (MANAGER)
+      summary: Duyệt (MANAGER) → điều chỉnh tồn (nhật ký ADJUST, ref STOCKTAKE), mở khóa kho → COMPLETED
+      description: |
+        Hàng không serial: cộng / trừ `actualQty − systemQty` (systemQty = tồn lúc đếm) vào tồn hiện tại – giao dịch sau
+        lúc đếm không bị tính 2 lần. Hàng có serial: serial ở kho lúc đếm mà không quét thấy và vẫn còn ở kho → LOST (trừ
+        tồn); serial LOST lúc đếm mà quét thấy → về kho (cộng tồn); serial nhập sau lúc đếm không bị đụng.
+        Nhật ký ADJUST 1 dòng / serial. Ghi event `stocktake.completed` và `audit.log` (outbox).
+        409 nếu tồn sau điều chỉnh thấp hơn hàng đang giữ + hỏng, hoặc serial đang giữ cho chứng từ mà không quét thấy.
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
         '200': { $ref: '#/components/responses/Stocktake' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/v1/stocktakes/{id}/cancel:
     post:
       tags: [Stocktakes]
-      summary: Hủy phiếu, mở khóa kho
+      summary: Hủy phiếu chưa duyệt (STOREKEEPER, MANAGER), mở khóa kho → CANCELLED
       parameters: [{ $ref: '#/components/parameters/Id' }]
       responses:
         '200': { $ref: '#/components/responses/Stocktake' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   # ------------------------------------------------------------------ Chuyển kho
   # Theo code W6 (T33). Quyền kho kiểm ở server: tạo / sửa / gửi duyệt / duyệt / từ chối / xuất / hủy theo kho nguồn;
@@ -1043,6 +1099,52 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/InternalResult' }
 
+  /internal/stock/return-in:
+    post:
+      tags: [Internal]
+      summary: Nhận lại hàng đã cho thuê / đã bán tại kho bất kỳ (rental-service trả hàng – 8.5#7, sales-service đổi trả – 3.8)
+      description: |
+        * `RENTAL_RETURN`: `sourceRefId` = phiếu thuê, `originWarehouseId` = kho đã cho thuê (bắt buộc) → giảm
+          qty_rented_loaned ở kho đó (không đủ → 409); serial phải đang RENTED / LOANED theo phiếu thuê.
+        * `SALES_RETURN`: `sourceRefId` = phiếu xuất bán gốc; serial phải đang SOLD theo phiếu đó.
+        * Cộng tồn kho nhận trả `warehouseId` (hỏng → qty_damaged), serial về kho này (AVAILABLE / DAMAGED), ghi
+          stock_movements loại RETURN (refType = refType, refId = phiếu trả).
+        * Giá vốn: `unitCost` của dòng → giá từng serial → giá vốn bình quân kho cho thuê → bình quân kho nhận.
+        * Kiểm hết rồi mới đổi tồn; sai serial / vượt số đang cho thuê → 409 (`details` = lý do).
+      security: [{ internalKey: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refType, warehouseId, sourceRefId, refId, userId, lines]
+              properties:
+                refType: { type: string, enum: [RENTAL_RETURN, SALES_RETURN] }
+                warehouseId: { type: integer, description: Kho nhận trả }
+                originWarehouseId: { type: integer, description: Kho đã cho thuê (bắt buộc với RENTAL_RETURN) }
+                sourceRefId: { type: integer, description: Phiếu thuê / phiếu xuất gốc }
+                refId: { type: integer, description: Phiếu trả hàng thuê / phiếu đổi trả }
+                userId: { type: integer }
+                lines:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [productId, qty]
+                    properties:
+                      productId: { type: integer }
+                      qty: { type: integer, minimum: 1 }
+                      serials: { type: array, items: { type: string }, description: Số serial = qty }
+                      condition: { type: string, enum: [GOOD, DAMAGED], default: GOOD }
+                      unitCost: { type: number, minimum: 0 }
+      responses:
+        '200': { $ref: '#/components/responses/InternalResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /internal/stock/reverse:
     post:
       tags: [Internal]
@@ -1270,6 +1372,7 @@ components:
             status: { $ref: '#/components/schemas/WarehouseStatus' }
             isDefault: { type: boolean }
             isStocktakeLocked: { type: boolean }
+            openStocktakeCode: { type: string, nullable: true, description: Mã phiếu kiểm kê đang mở của kho (kho khóa vì phiếu nào) }
             createdAt: { type: string, format: date-time }
             updatedAt: { type: string, format: date-time }
     WarehouseSummary:
@@ -1368,26 +1471,42 @@ components:
     StocktakeStatus: { type: string, enum: [DRAFT, COUNTING, PENDING_APPROVAL, COMPLETED, CANCELLED] }
     Stocktake:
       type: object
+      description: Danh sách thì `items` không có (null); `totalLines` / `countedLines` / `diffLines` luôn có.
       properties:
         id: { type: integer }
         code: { type: string, example: PKK-2026-0001 }
         warehouseId: { type: integer }
+        warehouseName: { type: string }
         status: { $ref: '#/components/schemas/StocktakeStatus' }
         lockTransactions: { type: boolean }
         createdBy: { type: integer }
         approvedBy: { type: integer, nullable: true }
-        startedAt: { type: string, format: date-time, nullable: true }
-        completedAt: { type: string, format: date-time, nullable: true }
+        startedAt: { type: string, format: date-time, description: Thời điểm chụp tồn }
+        completedAt: { type: string, format: date-time, nullable: true, description: Thời điểm duyệt / hủy }
+        note: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        totalLines: { type: integer }
+        countedLines: { type: integer }
+        diffLines: { type: integer }
         items:
           type: array
           items:
             type: object
             properties:
+              id: { type: integer }
               productId: { type: integer }
-              systemQty: { type: integer }
+              productSnapshot: { type: object, nullable: true, description: 'code, name, unit (và defaultPriceIn nếu catalog có) lúc lập phiếu' }
+              hasSerial: { type: boolean }
+              systemQty: { type: integer, description: 'Tồn thực lúc lập phiếu, ghi lại theo tồn lúc đếm (countedAt)' }
+              countedAt: { type: string, format: date-time, nullable: true }
               actualQty: { type: integer, nullable: true }
-              diffQty: { type: integer, nullable: true }
+              diffQty: { type: integer, nullable: true, description: actualQty − systemQty }
+              adjustedQty: { type: integer, nullable: true, description: Số tồn thực đã cộng / trừ lúc duyệt }
               scannedSerials: { type: array, items: { type: string } }
+              serialsMissing: { type: array, items: { type: string }, description: Ghi nhận mất lúc duyệt }
+              serialsFound: { type: array, items: { type: string }, description: Tìm lại lúc duyệt }
+              note: { type: string, nullable: true }
 
     InternalStockLine:
       type: object

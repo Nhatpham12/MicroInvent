@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -41,11 +42,15 @@ public class InventoryAlertService {
      * @param transferOverdueDays phiếu đang chuyển không có ngày dự kiến, đi quá số ngày này là quá hạn
      * @param pendingHours        phiếu chờ duyệt quá số giờ này thì nhắc người duyệt
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<AlertCandidate> collect(int holdWithinHours, int transferOverdueDays, int pendingHours) {
+        // Gọi catalog trước, ngoài transaction (không giữ connection). catalog lỗi → 503: report-service bỏ qua
+        // nguồn inventory lượt này và giữ nguyên alert_states, không coi LOW_STOCK theo ngưỡng chung là đã hết.
+        MinStockService.Thresholds thresholds = minStock.requiredThresholds();
         Map<Integer, String> wh = dao.warehouseCodes();
         List<AlertCandidate> out = new ArrayList<>();
         Set<Integer> active = dao.activeWarehouseIds();
-        for (MinStockService.LowStockRow r : minStock.belowMin(true, List.of())) {
+        for (MinStockService.LowStockRow r : minStock.belowMin(true, List.of(), thresholds)) {
             if (!active.contains(r.warehouseId())) {
                 continue; // kho tạm ngưng / đã đóng
             }

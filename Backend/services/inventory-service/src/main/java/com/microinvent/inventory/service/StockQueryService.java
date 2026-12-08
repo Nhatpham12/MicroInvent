@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -108,13 +109,24 @@ public class StockQueryService {
                 .map(i -> StockItemView.of(i, null)));
     }
 
-    public List<LowStockView> lowStock(Integer warehouseId) {
+    /** Kết quả {@link #lowStock}: {@code generalThresholdUnavailable} = catalog lỗi, chỉ xét ngưỡng riêng của kho. */
+    public record LowStockResult(List<LowStockView> items, boolean generalThresholdUnavailable) {
+    }
+
+    /**
+     * Không mở transaction: ngưỡng chung lấy từ catalog-service trước, sau đó mới đọc DB (mỗi truy vấn mượn
+     * connection rồi trả ngay), để catalog chậm không giữ connection của pool.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public LowStockResult lowStock(Integer warehouseId) {
         Scope s = scope(warehouseId);
+        MinStockService.Thresholds thresholds = minStock.thresholds();
         Map<Integer, String> names = warehouseNames();
-        return minStock.belowMin(s.all(), s.ids()).stream()
+        List<LowStockView> items = minStock.belowMin(s.all(), s.ids(), thresholds).stream()
                 .map(r -> new LowStockView(r.productId(), r.warehouseId(), names.get(r.warehouseId()),
                         r.available(), r.minStock(), r.shortage()))
                 .toList();
+        return new LowStockResult(items, !thresholds.available());
     }
 
     /** {@code from} / {@code to} tính theo ngày, gồm cả ngày {@code to}. */

@@ -98,8 +98,10 @@ public class ReadModelEventWriter {
                 throw new IllegalArgumentException("export.exported: dòng " + lineNo + " thiếu productId / qty > 0");
             }
             BigDecimal q = BigDecimal.valueOf(qty);
-            BigDecimal revenue = money(line.get("unitPrice")).multiply(q).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal cost = money(line.get("unitCost")).multiply(q).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal revenue = nonNegative("export.exported", "unitPrice", money(line.get("unitPrice"))).multiply(q)
+                    .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal cost = nonNegative("export.exported", "unitCost", money(line.get("unitCost"))).multiply(q)
+                    .setScale(2, RoundingMode.HALF_UP);
             CatalogClient.Product info = productInfo.get(productId);
             jdbc.update("""
                     INSERT INTO fact_sales (sale_date, warehouse_id, product_id, product_group_id, customer_id,
@@ -132,14 +134,16 @@ public class ReadModelEventWriter {
             if (productId == null || qty == null) {
                 throw new IllegalArgumentException("rental.returned: dòng " + lineNo + " thiếu productId / qty");
             }
+            positiveQty("rental.returned", lineNo, qty);
             firstProduct = firstProduct == null ? productId : firstProduct;
-            BigDecimal rent = loan ? BigDecimal.ZERO : money(line.get("rentAmount")).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal rent = loan ? BigDecimal.ZERO : nonNegative("rental.returned", "rentAmount",
+                    money(line.get("rentAmount")));
             if (rent.signum() != 0) {
                 insertFact(day, warehouseId, productId, productInfo, customerId, userId, "RENT", returnId, lineNo,
                         qty, rent, BigDecimal.ZERO);
             }
         }
-        BigDecimal penalty = money(p.get("penaltyAmount")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal penalty = nonNegative("rental.returned", "penaltyAmount", money(p.get("penaltyAmount")));
         if (penalty.signum() != 0) {
             if (firstProduct == null) {
                 throw new IllegalArgumentException("rental.returned có tiền phạt nhưng không có dòng hàng");
@@ -173,14 +177,17 @@ public class ReadModelEventWriter {
             if (productId == null || qty == null) {
                 throw new IllegalArgumentException("return.completed: dòng " + lineNo + " thiếu productId / qty");
             }
+            positiveQty("return.completed", lineNo, qty);
             firstProduct = firstProduct == null ? productId : firstProduct;
             BigDecimal q = BigDecimal.valueOf(qty);
-            BigDecimal revenue = money(line.get("unitPrice")).multiply(q).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal cost = money(line.get("unitCost")).multiply(q).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal revenue = nonNegative("return.completed", "unitPrice", money(line.get("unitPrice"))).multiply(q)
+                    .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal cost = nonNegative("return.completed", "unitCost", money(line.get("unitCost"))).multiply(q)
+                    .setScale(2, RoundingMode.HALF_UP);
             insertFact(day, warehouseId, productId, productInfo, customerId, userId, "REFUND", returnId, lineNo, -qty,
                     revenue.negate(), cost.negate());
         }
-        BigDecimal fee = money(p.get("feeAmount")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal fee = nonNegative("return.completed", "feeAmount", money(p.get("feeAmount")));
         if (fee.signum() != 0) {
             if (firstProduct == null) {
                 throw new IllegalArgumentException("return.completed có phí nhưng không có dòng hàng");
@@ -201,6 +208,21 @@ public class ReadModelEventWriter {
                 ON DUPLICATE KEY UPDATE source_id = source_id
                 """, Date.valueOf(day), warehouseId, productId, info == null ? null : info.groupId(), customerId,
                 userId, sourceType, sourceId, lineNo, qty, revenue, cost);
+    }
+
+    /** Số lượng phải dương; sai thì ném lỗi → DLQ, không ghi số sai vào read model. */
+    private static void positiveQty(String event, int lineNo, int qty) {
+        if (qty <= 0) {
+            throw new IllegalArgumentException(event + ": dòng " + lineNo + " qty phải > 0 (nhận " + qty + ")");
+        }
+    }
+
+    /** Tiền không được âm (dấu do source_type quyết định); trả về đã làm tròn 2 số lẻ. */
+    private static BigDecimal nonNegative(String event, String field, BigDecimal v) {
+        if (v.signum() < 0) {
+            throw new IllegalArgumentException(event + ": " + field + " không được âm (nhận " + v + ")");
+        }
+        return v.setScale(2, RoundingMode.HALF_UP);
     }
 
     private static LocalDate requiredDate(Map<String, Object> p, String key) {

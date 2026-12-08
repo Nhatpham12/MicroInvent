@@ -7,7 +7,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+# Project riêng "microinvent-prod": không đụng container / volume của môi trường dev (project "microinvent")
+# khi thử bản prod trên máy dev. Ghi đè bằng biến COMPOSE_PROJECT nếu cần.
+COMPOSE=(docker compose -p "${COMPOSE_PROJECT:-microinvent-prod}" -f docker-compose.yml -f docker-compose.prod.yml)
 
 rand() { openssl rand -base64 "$1" | tr -d '\n'; }
 # Mật khẩu chữ + số (đạt chính sách mật khẩu, không có ký tự đặc biệt gây lỗi trong .env)
@@ -39,6 +41,7 @@ case "${1:-}" in
     set_env CATALOG_ENCRYPTION_KEY "$(rand 32)"
     set_env BOOTSTRAP_ADMIN_PASSWORD "$(randpw)"
     set_env MAILPIT_UI_AUTH "demo:$(randpw)"
+    set_env DEMO_PASSWORD "$(randpw)"
     if [[ -n "${2:-}" ]]; then
       sed -i -e "s|^DOMAIN=.*|DOMAIN=$2|" -e "s|^CORS_ORIGINS=.*|CORS_ORIGINS=https://$2|" \
         -e "s|^MAIL_FROM=.*|MAIL_FROM=no-reply@$2|" -e "s|^BOOTSTRAP_ADMIN_EMAIL=.*|BOOTSTRAP_ADMIN_EMAIL=admin@$2|" .env
@@ -50,10 +53,13 @@ case "${1:-}" in
     echo
     echo "Kiểm lại trong .env: DOMAIN, ACME_EMAIL, CORS_ORIGINS (= https://DOMAIN), MAIL_FROM, BOOTSTRAP_ADMIN_EMAIL."
     echo "Mật khẩu admin: $(grep -E '^BOOTSTRAP_ADMIN_PASSWORD=' .env | cut -d= -f2-)  (lưu lại, đổi sau khi đăng nhập)"
+    echo "Mật khẩu chung tài khoản demo (quanly, ketoan, thukho.*, banhang.*): $(grep -E '^DEMO_PASSWORD=' .env | cut -d= -f2-)"
     ;;
   up)
     mkdir -p backups
-    "${COMPOSE[@]}" up -d --build
+    # Build lần lượt 2 image một lúc: build song song cả 13 image dễ làm hết RAM trên VPS / máy 8 GB.
+    COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-2}" "${COMPOSE[@]}" build
+    "${COMPOSE[@]}" up -d
     "${COMPOSE[@]}" ps
     echo "Đợi 1–3 phút cho service đăng ký Eureka, rồi mở https://$(grep -E '^DOMAIN=' .env | cut -d= -f2-)"
     ;;
@@ -63,7 +69,8 @@ case "${1:-}" in
   ps)   "${COMPOSE[@]}" ps ;;
   logs) shift; "${COMPOSE[@]}" logs -f --tail=200 "$@" ;;
   down) "${COMPOSE[@]}" down ;;
-  pull) git pull --ff-only && "${COMPOSE[@]}" up -d --build ;;
+  pull) git pull --ff-only && COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-2}" "${COMPOSE[@]}" build \
+          && "${COMPOSE[@]}" up -d ;;
   *)
     sed -n '2,7p' "$0"
     exit 1

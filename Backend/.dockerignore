@@ -3,3 +3,5 @@
 .vscode
 .git
 .env
+backups
+**/__pycache__

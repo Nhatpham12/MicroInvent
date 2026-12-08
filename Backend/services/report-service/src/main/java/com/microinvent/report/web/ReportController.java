@@ -135,7 +135,7 @@ public class ReportController {
             @RequestParam(required = false) Integer toWarehouseId,
             @RequestParam(required = false) Integer productId,
             @RequestParam(required = false) List<String> statuses,
-            @RequestParam(defaultValue = "3") @Min(1) @Max(365) int overdueDays) {
+            @RequestParam(required = false) @Min(1) @Max(365) Integer overdueDays) {
         return ApiResponse.ok(operations.transfers(from, to, warehouseIds, fromWarehouseId, toWarehouseId, productId,
                 statuses, overdueDays));
     }

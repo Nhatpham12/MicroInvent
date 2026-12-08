@@ -68,8 +68,12 @@ public class Warehouse {
     @Column(length = 7)
     private String color;
 
-    /** Khóa giao dịch khi kiểm kê. */
-    @Column(name = "is_stocktake_locked", nullable = false)
+    /**
+     * Khóa giao dịch khi kiểm kê. Chỉ StocktakeService đổi, bằng câu UPDATE riêng khi đang khóa dòng kho
+     * (WarehouseRepository#setStocktakeLocked) – JPA không ghi cột này để lần lưu kho khác (đổi trạng thái, sửa thông
+     * tin) không ghi đè bằng giá trị đã đọc trước đó.
+     */
+    @Column(name = "is_stocktake_locked", nullable = false, updatable = false)
     private boolean stocktakeLocked;
 
     @Column(columnDefinition = "TEXT")

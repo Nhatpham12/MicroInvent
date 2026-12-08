@@ -39,3 +39,17 @@ microinvent:
   internal:
     # Bắt buộc đặt INTERNAL_API_KEY (report-service gọi /internal/alerts); profile dev có khóa mặc định.
     api-key: ${INTERNAL_API_KEY}
+  clients:
+    # Để trống = tìm qua Eureka (lb://<service>); đặt URL khi chạy không có Eureka.
+    inventory-url: ${INVENTORY_URL:}
+    catalog-url: ${CATALOG_URL:}
+  outbox:
+    # rental.created / rental.returned ghi outbox_events cùng transaction, OutboxRelay (tenant-starter) đẩy lên RabbitMQ
+    enabled: true
+  rental:
+    # Quá hạn từ số ngày này trở lên mới tính phạt (RENT_PENALTY_GRACE_DAYS của system_settings).
+    penalty-grace-days: ${RENT_PENALTY_GRACE_DAYS:10}
+    # Cảnh báo sắp hết hạn: còn <= số ngày này.
+    due-soon-days: ${RENT_DUE_SOON_DAYS:7}
+    # Ghi nhận trả hàng lùi ngày (returnDate < hôm nay): chỉ MANAGER, bắt buộc ghi chú, lùi tối đa số ngày này.
+    max-backdate-days: ${RENT_MAX_BACKDATE_DAYS:7}

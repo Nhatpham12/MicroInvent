@@ -23,7 +23,8 @@ public class SalesDocumentDao {
 
     private static final String SLIP_COLUMNS = """
             s.id, s.code, s.export_type, s.warehouse_id, s.customer_id, s.customer_snapshot, s.status, s.export_date,
-            s.total_amount, s.deposit_amount, s.paid_amount, s.payment_status, s.due_date, s.created_at
+            s.total_amount, s.deposit_amount, s.paid_amount, s.payment_status, s.due_date, s.created_at,
+            s.returned_credit
             """;
 
     /** Tiền cọc đã trừ (ròng) của phiếu = trừ cọc (DEPOSIT_DEDUCT, IN) − trả lại vào cọc (DEPOSIT_DEDUCT, OUT). */
@@ -43,10 +44,20 @@ public class SalesDocumentDao {
     public record SlipRow(Integer id, String code, String exportType, Integer warehouseId, Integer customerId,
             JsonNode customer, String status, LocalDateTime exportDate, BigDecimal totalAmount,
             BigDecimal depositAmount, BigDecimal paidAmount, String paymentStatus, LocalDate dueDate,
-            BigDecimal depositUsed, LocalDateTime createdAt) {
+            BigDecimal depositUsed, LocalDateTime createdAt, BigDecimal returnedCredit) {
 
+        /** Phiếu chưa có đổi / trả. */
+        public SlipRow(Integer id, String code, String exportType, Integer warehouseId, Integer customerId,
+                JsonNode customer, String status, LocalDateTime exportDate, BigDecimal totalAmount,
+                BigDecimal depositAmount, BigDecimal paidAmount, String paymentStatus, LocalDate dueDate,
+                BigDecimal depositUsed, LocalDateTime createdAt) {
+            this(id, code, exportType, warehouseId, customerId, customer, status, exportDate, totalAmount, depositAmount,
+                    paidAmount, paymentStatus, dueDate, depositUsed, createdAt, BigDecimal.ZERO);
+        }
+
+        /** Còn phải thu = tổng − đã thu − giảm trừ do đổi / trả. */
         public BigDecimal outstanding() {
-            return totalAmount.subtract(paidAmount).max(BigDecimal.ZERO);
+            return totalAmount.subtract(paidAmount).subtract(returnedCredit).max(BigDecimal.ZERO);
         }
 
         public BigDecimal depositRemaining() {
@@ -77,14 +88,14 @@ public class SalesDocumentDao {
     }
 
     /**
-     * Phiếu bán đã xuất còn nợ (tổng > đã thu), lọc kho / khách; warehouseIds null = mọi kho. Gồm cả phiếu khách lẻ
+     * Phiếu bán đã xuất còn nợ (tổng > đã thu + giảm trừ đổi / trả), lọc kho / khách; warehouseIds null = mọi kho. Gồm cả phiếu khách lẻ
      * không có customer_id (công nợ gộp vào nhóm "khách lẻ").
      */
     public List<SlipRow> unpaidSaleSlips(Collection<Integer> warehouseIds, Integer warehouseId, Integer customerId) {
         StringBuilder sql = new StringBuilder("SELECT " + SLIP_COLUMNS + ", " + DEPOSIT_USED + """
                  FROM export_slips s
                 WHERE s.export_type = 'SALE' AND s.status = 'EXPORTED'
-                  AND s.total_amount > s.paid_amount
+                  AND s.total_amount > s.paid_amount + s.returned_credit
                 """);
         List<Object> args = new ArrayList<>();
         if (warehouseIds != null) {
@@ -145,7 +156,7 @@ public class SalesDocumentDao {
                 json(rs.getString("customer_snapshot")), rs.getString("status"), rs.getObject("export_date", LocalDateTime.class),
                 rs.getBigDecimal("total_amount"), rs.getBigDecimal("deposit_amount"), rs.getBigDecimal("paid_amount"),
                 rs.getString("payment_status"), rs.getObject("due_date", LocalDate.class), rs.getBigDecimal("deposit_used"),
-                rs.getObject("created_at", LocalDateTime.class));
+                rs.getObject("created_at", LocalDateTime.class), rs.getBigDecimal("returned_credit"));
     }
 
     private WarrantyRow warranty(ResultSet rs, int i) throws SQLException {
