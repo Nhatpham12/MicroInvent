@@ -30,12 +30,16 @@ import com.microinvent.rental.web.dto.RentalRequest;
 import com.microinvent.rental.web.dto.RentalResponse;
 import com.microinvent.rental.web.dto.RentalReturnRequest;
 import com.microinvent.rental.web.dto.RentalUpdateRequest;
+import com.microinvent.rental.web.internal.InternalRentalReportController;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,6 +110,8 @@ class RentalIntegrationTest {
     RentalContractRepository contracts;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    InternalRentalReportController rentalReport;
 
     @BeforeEach
     void setUp() {
@@ -151,6 +157,38 @@ class RentalIntegrationTest {
                 eq(new InventoryClient.CommitRequest("RENTAL", r.id(), 7, "RENT")));
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ?", String.class, r.id()))
                 .containsExactly("rental.created");
+    }
+
+    /**
+     * Báo cáo cho thuê / công nợ (#66, #67) phải hiện tiền thuê đã phát sinh như API phiếu (accruedRent), không chỉ
+     * total_rent đã chốt: phiếu đang mở chưa trả lần nào có total_rent = 0 nhưng vẫn nợ tiền thuê.
+     */
+    @Test
+    void reportShowsAccruedRentOfOpenContractsAndUnpaidOnlyFindsThem() {
+        // đang thuê từ 06/12, hạn 16/12 → tới 10/12 phát sinh 4 ngày × 2 × 50.000
+        RentalResponse open = rentals.create(rent(TODAY.minusDays(4), TODAY.plusDays(6), "0", line(PLAIN, 2, null, null)));
+        // thuê 01/11–20/11, chưa trả → tính tới hạn trả: 19 ngày × 50.000 (quá hạn tính phạt riêng)
+        RentalResponse overdue = rentals.create(rent(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 20), "0",
+                line(PLAIN, 1, null, null)));
+        // thuê 3 cái từ 01/12, trả 1 cái 05/12 → chốt 1 × 4 ngày, còn 2 cái × 9 ngày
+        RentalResponse partial = rentals.create(rent(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 20), "0",
+                line(PLAIN, 3, null, null)));
+        partial = rentals.returnItems(partial.id(), new RentalReturnRequest(1, LocalDate.of(2026, 12, 5), "Nhập bù",
+                List.of(new RentalReturnRequest.ReturnLine(partial.items().get(0).id(), 1, null, null))));
+
+        Map<Integer, InternalRentalReportController.Contract> unpaid = rentalReport
+                .report(null, null, null, true, null, null, null, 1000).data().stream()
+                .collect(Collectors.toMap(InternalRentalReportController.Contract::id, Function.identity()));
+
+        assertThat(unpaid).containsKeys(open.id(), overdue.id(), partial.id());
+        assertThat(unpaid.get(open.id()).totalRent()).isEqualByComparingTo("400000");
+        assertThat(unpaid.get(overdue.id()).totalRent()).isEqualByComparingTo("950000");
+        assertThat(unpaid.get(partial.id()).totalRent()).isEqualByComparingTo("1100000");
+        for (RentalResponse r : List.of(open, overdue, partial)) {
+            InternalRentalReportController.Contract c = unpaid.get(r.id());
+            assertThat(c.totalRent()).isEqualByComparingTo(rentals.get(r.id()).totalRent());
+            assertThat(c.outstanding()).isEqualByComparingTo(c.totalRent().add(c.penaltyAmount()));
+        }
     }
 
     @Test

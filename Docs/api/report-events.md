@@ -83,8 +83,10 @@ Ghi chú:
   và có `meta.generalThresholdUnavailable = true`; `/internal/alerts` trả 503 để report-service giữ nguyên cảnh báo.
 - Lỗi 4xx của service nguồn (vd `TENANT_NOT_FOUND`) được trả lại đúng mã; chỉ lỗi 5xx / mất kết nối mới thành 503.
 
-## 3. Còn chờ chốt với Quân (T41)
+## 3. Tiền thuê trong báo cáo (đã chốt với Quân, T41 / PR #27)
 
-- `/internal/rentals/report` tính `outstanding = total_rent + penalty − paid`. Nếu T41 ghi `total_rent` là tiền thuê
-  dự tính cho cả hợp đồng ngay lúc lập, hợp đồng còn hạn sẽ hiện "nợ" cả phần chưa tới hạn ở báo cáo công nợ #67.
-  Đề xuất: `total_rent` = tiền thuê đã phát sinh (cộng dần mỗi lượt trả), khớp với cách PR #16 đang tính.
+- `rental_contracts.total_rent` = Σ tiền đã chốt ở các lượt trả (rental V4). `/internal/rentals/report` trả
+  `totalRent` = **tiền thuê đã phát sinh tới hôm nay**, giống `RentalContract.accruedRent` / `totalRent` của API phiếu:
+  `total_rent` + (phiếu còn mở) Σ (qty − returned_qty) × giá/ngày × số ngày từ ngày bắt đầu tới min(hôm nay, hạn trả),
+  tối thiểu 1 ngày. `outstanding = totalRent + penalty − paid`; lọc `unpaidOnly` dùng cùng biểu thức trong SQL, nên
+  phiếu đang mở chưa trả lần nào (total_rent = 0) vẫn hiện nợ ở báo cáo cho thuê #66 và công nợ #67.
