@@ -403,7 +403,8 @@ public class StocktakeService {
 
     /**
      * Hàng không serial: cộng / trừ (số đếm − tồn lúc đếm) vào tồn hiện tại. Không được trừ xuống dưới hàng đang giữ +
-     * hỏng. Trả các dòng nhật ký đã ghi.
+     * hỏng. Hàng thừa ghi theo giá vốn bình quân của kho; kho chưa có giá vốn (chưa từng nhập sản phẩm) thì lấy giá ở
+     * {@link #surplusCost} và tính lại giá vốn bình quân. Trả các dòng nhật ký đã ghi.
      */
     private List<StockMovement> adjustQty(Stocktake s, StocktakeItem i, StockBalance b) {
         int delta = i.getActualQty() - i.getSystemQty();
@@ -418,8 +419,26 @@ public class StocktakeService {
             throw new BusinessException(ErrorCode.CONFLICT, label(i) + ": tồn sau điều chỉnh (" + after
                     + ") thấp hơn hàng đang giữ + hỏng (" + reserved + "), hãy nhả giữ / xử lý hàng hỏng trước");
         }
+        BigDecimal unitCost = b.getAvgCost();
+        if (delta > 0 && unitCost.signum() == 0) {
+            unitCost = surplusCost(s, i);
+            b.setAvgCost(InternalStockService.weightedAverage(b.getAvgCost(), before, unitCost, delta));
+        }
         b.setQtyOnHand(after);
-        return List.of(movements.save(movement(s, i.getProductId(), delta, before, b.getAvgCost(), null)));
+        return List.of(movements.save(movement(s, i.getProductId(), delta, before, unitCost, null)));
+    }
+
+    /**
+     * Giá cho hàng thừa khi kho kiểm chưa có giá vốn: giá vốn bình quân của sản phẩm ở các kho khác, không có thì giá
+     * nhập mặc định của catalog chụp lúc lập phiếu, không có nữa thì 0.
+     */
+    private BigDecimal surplusCost(Stocktake s, StocktakeItem i) {
+        BigDecimal elsewhere = balances.avgCostElsewhere(i.getProductId(), s.getWarehouseId());
+        if (elsewhere != null) {
+            return elsewhere;
+        }
+        Object priceIn = i.getProductSnapshot() == null ? null : i.getProductSnapshot().get("defaultPriceIn");
+        return priceIn == null ? BigDecimal.ZERO : new BigDecimal(priceIn.toString());
     }
 
     /**
@@ -528,6 +547,9 @@ public class StocktakeService {
         m.put("code", p.path("code").asText());
         m.put("name", p.path("name").asText());
         m.put("unit", p.path("unit").asText());
+        if (p.path("defaultPriceIn").isNumber()) {
+            m.put("defaultPriceIn", p.path("defaultPriceIn").decimalValue());
+        }
         return m;
     }
 
