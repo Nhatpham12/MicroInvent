@@ -120,6 +120,17 @@ p95 584 ms – nhật ký theo kho vẫn p95 798 ms vì COUNT còn đọc cả d
 - **Chưa đo qua gateway** và chưa đo procurement / sales / rental. Danh sách phiếu ở các service này cũng dùng dạng
   `(:x IS NULL OR …)`, nhưng bảng nhỏ hơn nhiều (vài nghìn phiếu / năm), nên chưa sửa.
 - Holds / transfers / stocktakes (inventory) vẫn để `@Query` dạng cũ: bảng nhỏ, đo không thấy chậm.
+- Báo cáo chung mục SRS 8 nên gộp bảng này với kết quả `uat_check.py` của Nhật (PR #22): bảng này cho inventory
+  trên dữ liệu lớn, bảng của Nhật cho toàn bộ luồng qua gateway.
+
+## Lưu ý khi triển khai
+
+- **V7 trên DB đã có nhiều dữ liệu:** Flyway chạy `CREATE INDEX` lúc inventory khởi động, thời gian tỉ lệ với số dòng
+  `stock_movements` / `stock_items` / `stock_balances`. Với dữ liệu TigerNet thật (nhỏ) thì không đáng kể. Với DB cỡ
+  tenant `perf` (1 triệu dòng nhật ký), inventory khởi động chậm hơn trong lần nâng cấp đó. Ở mục Tái hiện, V7 chạy
+  trên bảng rỗng (Flyway chạy trước khi nạp dữ liệu) nên không thấy.
+- **Tenant `perf` chỉ để đo trên máy dev.** Không thêm `perf` vào `TENANTS` của VPS demo, không chạy
+  `inventory-perf-seed.sql` trên DB demo / thật.
 
 ## 4. Tái hiện
 

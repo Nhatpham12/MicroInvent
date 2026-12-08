@@ -241,9 +241,13 @@ erDiagram
 Ghi chú nghiệp vụ gắn với dữ liệu:
 
 - **Công nợ sau đổi / trả**: còn nợ = `total_amount − paid_amount − returned_credit`. Hoàn tất đổi trả trừ phần
-  khách được vào nợ phiếu gốc, rồi phiếu hàng đổi, dư mới hoàn tiền thật.
-- **Thuê / mượn**: phạt khi quá hạn ≥ 10 ngày (`RENT_PENALTY_GRACE_DAYS`) = số ngày quá hạn × giá thuê, trừ vào cọc
-  còn lại; trả từng phần, mỗi lượt 1 `rental_returns`.
+  khách được vào nợ phiếu gốc, rồi phiếu hàng đổi, dư mới hoàn tiền thật (`refund_amount`). Tiền hoàn thật ghi vào
+  `payments` theo phiếu đổi trả (`ref_type = SALES_RETURN`, chỉ OUT, tổng ≤ `refund_amount`, khóa dòng
+  `sales_returns`), không đụng `paid_amount` của phiếu gốc, nên công nợ không "hiện lại".
+- **Thuê / mượn**: tiền thuê tính theo ngày thực. Mỗi lượt trả chốt SL × giá/ngày × số ngày từ ngày bắt đầu tới ngày
+  trả (không quá hạn trả, tối thiểu 1 ngày) vào `rental_return_items.rent_amount`. `total_rent` = Σ tiền đã chốt;
+  phần chưa trả tính lúc đọc, tới min(hôm nay, hạn trả). Phạt khi quá hạn ≥ 10 ngày (`RENT_PENALTY_GRACE_DAYS`) = số
+  ngày quá hạn × giá thuê, trừ vào cọc còn lại; trả từng phần, mỗi lượt 1 `rental_returns`.
 - **Phiếu xuất tách theo kho**: phiếu con trỏ `split_from_id` về phiếu gốc.
 
 ### 2.4. Nhất quán tồn kho và đồng thời
@@ -284,3 +288,9 @@ Kết quả đo theo SRS mục 8 (p95 ≤ 500 ms; tra tồn 1 SP mọi kho ≤ 1
   Giữ lại để không phải viết migration xóa bảng; có thể bỏ ở bản sau.
 - `warehouse_locations` (Khu-Kệ-Ô) chưa có API.
 - Ngưỡng tồn chung `products.min_stock` ở catalog chưa gộp vào `/stocks/low` (cần gọi catalog).
+- Phiếu kiểm kê bỏ quên giữ kho bị khóa: `/warehouses` có `openStocktakeCode` nhưng chưa có cảnh báo tự động.
+- Hàng thừa khi kiểm kê ở kho chưa có giá vốn lấy giá vốn kho khác, rồi giá nhập catalog. Phiếu lập trước bản sửa
+  này không có giá nhập trong snapshot, nên nếu không kho nào có giá vốn thì giá trị lệch vẫn ghi 0.
+- Lịch sử thanh toán (`GET /payments`): người không xem mọi kho chỉ lọc được theo phiếu bán (`EXPORT_SLIP`), chưa
+  xem được các lần hoàn tiền theo phiếu đổi trả của kho mình.
+- Phiếu đổi trả kẹt `COMPLETING`, phiếu thuê không rõ inventory đã trừ tồn: xử lý tay theo `Backend/README.md`.
