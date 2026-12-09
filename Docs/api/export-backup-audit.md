@@ -52,6 +52,8 @@ thành `FAILED`.
   backup được ngay. Lịch sử backup sau khi restore là lịch sử tại lúc tạo file (không có dòng của chính bản đó).
 - File backup chứa toàn bộ dữ liệu tenant (kể cả hash mật khẩu) nên được tạo với quyền `600`; thư mục
   `Backend/backups/` trên máy chủ chỉ admin máy chủ được đọc.
+- Sau khi khôi phục có thể chạy `redis-cli FLUSHALL` (không bắt buộc): Redis chỉ còn bucket giới hạn tốc độ; khóa
+  idempotency của phiếu nhập / xuất đã kèm thời điểm tạo phiếu nên phiếu tạo lại trùng id không bị bỏ qua.
 - Biến môi trường: `BACKUP_DIR`, `BACKUP_DB_USERNAME` / `BACKUP_DB_PASSWORD` (mặc định = `DB_USERNAME` /
   `DB_PASSWORD`), `MYSQLDUMP_PATH`, `MYSQLDUMP_EXTRA_ARGS` (vd `--column-statistics=0`), `BACKUP_ENABLED`.
 

@@ -15,6 +15,11 @@ spring:
           # Bật X-Forwarded-* gửi xuống service (IP client cho login_histories, URL gateway cho Swagger).
           # Chỉ tin X-Forwarded-* client gửi lên khi đến từ proxy nội bộ.
           trusted-proxies: ${TRUSTED_PROXIES:127\.0\.0\.1|0:0:0:0:0:0:0:1|10\..*|172\.(1[6-9]|2[0-9]|3[01])\..*|192\.168\..*}
+          # Tắt header "Forwarded" (RFC 7239) gửi xuống service: các service bật forward-headers-strategy: framework
+          # ưu tiên "Forwarded" hơn X-Forwarded-For, mà gateway ghi for=<IP Caddy> → login_histories / audit ghi IP Caddy.
+          # Khi tắt, gateway còn xóa "Forwarded" client tự gửi (RemoveForwardedHeadersFilter), service chỉ đọc X-Forwarded-For.
+          forwarded:
+            enabled: false
           globalcors:
             cors-configurations:
               '[/**]':

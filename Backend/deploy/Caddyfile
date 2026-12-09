@@ -1,0 +1,47 @@
+# Caddy (container "web" trong docker-compose.prod.yml): HTTPS tự động + FE + reverse proxy về api-gateway.
+# DOMAIN=localhost khi thử trên máy: Caddy dùng chứng chỉ nội bộ (trình duyệt báo không tin cậy, bấm tiếp tục).
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# API + WebSocket STOMP (/ws) + Swagger gộp ở gateway. Header X-Forwarded-* để gateway ghi đúng IP người dùng.
+	@backend path /api/* /ws /ws/* /swagger-ui.html /swagger-ui/* /v3/api-docs* /api-docs/* /webjars/*
+	handle @backend {
+		reverse_proxy api-gateway:8080 {
+			# Xuất file / backup có thể chạy lâu hơn mặc định
+			transport http {
+				read_timeout 120s
+			}
+		}
+	}
+
+	# Hộp thư OTP demo (Mailpit tự đòi đăng nhập theo MAILPIT_UI_AUTH)
+	handle /mailpit* {
+		reverse_proxy mailpit:8025
+	}
+
+	# Không cho ra ngoài: actuator của gateway (danh sách route, ...)
+	handle /actuator* {
+		respond 404
+	}
+
+	# FE: React SPA – đường dẫn không phải file tĩnh thì trả index.html
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header /index.html Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

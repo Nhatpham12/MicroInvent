@@ -56,3 +56,10 @@ microinvent:
     api-key: ${INTERNAL_API_KEY}
   mail:
     from: ${MAIL_FROM:no-reply@microinvent.local}
+  # Tài khoản ADMIN đầu tiên cho môi trường thật (không chạy profile dev). Chỉ tạo khi tenant CHƯA có ADMIN nào;
+  # đã có thì bỏ qua (không ghi đè mật khẩu). Để trống BOOTSTRAP_ADMIN_PASSWORD = tắt.
+  bootstrap-admin:
+    username: ${BOOTSTRAP_ADMIN_USERNAME:admin}
+    email: ${BOOTSTRAP_ADMIN_EMAIL:admin@microinvent.local}
+    full-name: ${BOOTSTRAP_ADMIN_FULL_NAME:Quản trị hệ thống}
+    password: ${BOOTSTRAP_ADMIN_PASSWORD:}
