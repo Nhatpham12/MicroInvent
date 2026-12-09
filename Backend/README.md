@@ -119,3 +119,16 @@ compose thì image đã có sẵn và file backup nằm ở `Backend/backups/`. 
 
 Build & test: `mvnw.cmd clean verify` (test context của các service DB sẽ thêm bằng Testcontainers).
 Nên luôn có `clean` khi đóng gói jar để chạy: build tăng dần đôi khi giữ lại bản common-lib cũ bên trong jar Spring Boot.
+
+## Xử lý tay khi chứng từ kẹt
+
+**Phiếu đổi trả kẹt ở `COMPLETING`.** Lần hoàn tất trước đã xuất hàng đổi hoặc gọi `return-in`, rồi lỗi. Phiếu không hủy được nữa (409), chỉ bấm Hoàn tất lại. Khóa gọi inventory cố định nên gọi lại không trừ / cộng tồn 2 lần.
+1. Đọc log sales-service theo id phiếu, xem lỗi `return-in` trả về.
+2. Lỗi tạm (503, hết thời gian chờ): bấm Hoàn tất lại khi inventory chạy lại.
+3. Lỗi 4xx lâu dài (vd serial hàng trả đã bị đổi trạng thái ở nghiệp vụ khác, kho đang kiểm kê): sửa nguyên nhân ở inventory trước (đưa serial về đúng trạng thái, chờ kiểm kê xong) rồi bấm Hoàn tất lại.
+4. Không sửa được nguyên nhân: không sửa tay bảng `sales_returns`. Ghi nhận hàng trả bằng phiếu nhập điều chỉnh ở kho nhận trả, báo quản lý để chốt cách xử lý phiếu.
+
+**Phiếu thuê không lưu được, không biết kho đã trừ tồn chưa.** rental-service ghi log `ERROR` "không biết inventory đã trừ tồn hay chưa" kèm id phiếu và khóa. Phiếu đã rollback, hàng giữ đã nhả.
+1. Tra nhật ký kho (`stock_movements`) với `ref_type = 'RENTAL'`, `ref_id` = id trong log.
+2. Có dòng xuất RENT / LOAN thì hàng đang nằm ở "đang cho thuê" mà không có phiếu. Nhận lại bằng tay về kho xuất (return-in `RENTAL_RETURN`, cùng `refId`), rồi lập lại phiếu thuê.
+3. Không có dòng nào: kho chưa trừ, chỉ cần lập lại phiếu.

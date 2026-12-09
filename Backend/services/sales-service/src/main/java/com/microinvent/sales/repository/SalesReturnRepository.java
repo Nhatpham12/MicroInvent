@@ -25,6 +25,9 @@ public interface SalesReturnRepository extends JpaRepository<SalesReturn, Intege
             nativeQuery = true)
     int markCompleting(Integer id);
 
+    /** Phiếu xuất gốc đã có phiếu đổi trả ở các trạng thái này (đã / đang trừ công nợ). */
+    boolean existsByExportSlipIdAndStatusIn(Integer exportSlipId, Collection<SalesReturn.Status> statuses);
+
     /** Dòng trả của các phiếu chưa hủy theo 1 phiếu xuất gốc – để không trả quá số đã bán / trả 1 serial 2 lần. */
     @Query("""
             SELECT i FROM SalesReturnItem i

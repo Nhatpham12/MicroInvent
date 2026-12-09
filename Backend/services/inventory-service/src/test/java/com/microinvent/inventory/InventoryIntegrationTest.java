@@ -10,7 +10,9 @@ import com.microinvent.inventory.domain.StockHold;
 import com.microinvent.inventory.domain.StockMovement;
 import com.microinvent.inventory.domain.Warehouse;
 import com.microinvent.inventory.repository.ProductWarehouseSettingRepository;
+import com.microinvent.inventory.domain.StockItem;
 import com.microinvent.inventory.repository.StockBalanceRepository;
+import com.microinvent.inventory.repository.StockItemRepository;
 import com.microinvent.inventory.repository.StockMovementRepository;
 import com.microinvent.inventory.repository.WarehouseRepository;
 import com.microinvent.common.context.UserContext;
@@ -96,6 +98,8 @@ class InventoryIntegrationTest {
     @Autowired
     StockMovementRepository movements;
     @Autowired
+    StockItemRepository items;
+    @Autowired
     ProductWarehouseSettingRepository settings;
 
     private Integer warehouseId;
@@ -149,6 +153,44 @@ class InventoryIntegrationTest {
         assertThat(b.getAvgCost()).isCloseTo(new BigDecimal("10500.00"), org.assertj.core.data.Offset.offset(new BigDecimal("0.10")));
         assertThat(movements.search(false, Set.of(warehouseId), product, null, null, null, PageRequest.of(0, 50))
                 .getTotalElements()).isEqualTo(20);
+    }
+
+    /** search() dựng điều kiện động (T51): mỗi bộ lọc chỉ có hiệu lực khi được truyền, phạm vi kho luôn áp dụng. */
+    @Test
+    void searchAppliesOnlyGivenFiltersWithinWarehouseScope() {
+        int serialProduct = PRODUCT.getAndIncrement();
+        int plainProduct = PRODUCT.getAndIncrement();
+        receive(serialProduct, 3, List.of("SCH-" + serialProduct + "-1", "SCH-" + serialProduct + "-2",
+                "OTHER-" + serialProduct));
+        stock.reserve(reserve(serialProduct, 1, List.of("SCH-" + serialProduct + "-1")));
+        Integer otherWarehouse = warehouse("IT" + REF.getAndIncrement(), Warehouse.Status.ACTIVE).getId();
+        stock.receive(new StockReceiveRequest(otherWarehouse, StockMovement.RefType.RECEIPT, REF.getAndIncrement(), 1,
+                List.of(line(plainProduct, 4, null, BigDecimal.TEN))));
+        Set<Integer> scope = Set.of(warehouseId);
+        PageRequest page = PageRequest.of(0, 50);
+
+        assertThat(balances.search(false, scope, null, null, page).getContent())
+                .extracting(StockBalance::getProductId).containsExactly(serialProduct);
+        assertThat(balances.search(false, scope, plainProduct, null, page).getTotalElements()).isZero();
+        assertThat(balances.search(true, Set.of(-1), plainProduct, true, page).getContent())
+                .extracting(StockBalance::getWarehouseId).containsExactly(otherWarehouse);
+        assertThat(balances.search(false, scope, serialProduct, false, page).getTotalElements()).isZero();
+
+        assertThat(items.search(false, scope, null, null, null, page).getTotalElements()).isEqualTo(3);
+        assertThat(items.search(false, scope, serialProduct, StockItem.Status.HOLD, null, page).getContent())
+                .extracting(StockItem::getSerial).containsExactly("SCH-" + serialProduct + "-1");
+        assertThat(items.search(false, scope, null, null, "%sch-" + serialProduct + "%", page).getTotalElements())
+                .isEqualTo(2);
+        assertThat(items.search(false, Set.of(otherWarehouse), null, null, null, page).getTotalElements()).isZero();
+
+        LocalDateTime now = LocalDateTime.now();
+        assertThat(movements.search(false, scope, serialProduct, StockMovement.Type.IMPORT, now.minusDays(1),
+                now.plusDays(1), page).getTotalElements()).isEqualTo(1);
+        assertThat(movements.search(false, scope, serialProduct, StockMovement.Type.EXPORT, null, null, page)
+                .getTotalElements()).isZero();
+        assertThat(movements.search(false, scope, null, null, now.plusDays(1), null, page).getTotalElements()).isZero();
+        assertThat(movements.search(true, Set.of(-1), plainProduct, null, null, null, page).getContent())
+                .extracting(StockMovement::getWarehouseId).containsExactly(otherWarehouse);
     }
 
     @Test

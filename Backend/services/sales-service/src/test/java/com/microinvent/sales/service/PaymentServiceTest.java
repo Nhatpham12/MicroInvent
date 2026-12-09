@@ -18,9 +18,11 @@ import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.web.ApiResponse;
 import com.microinvent.sales.client.ProcurementClient;
 import com.microinvent.sales.domain.Payment;
+import com.microinvent.sales.domain.SalesReturn;
 import com.microinvent.sales.repository.PaymentRepository;
 import com.microinvent.sales.repository.ReceiptPaymentSyncDao;
 import com.microinvent.sales.repository.SalesDocumentDao;
+import com.microinvent.sales.repository.SalesReturnRepository;
 import com.microinvent.sales.web.dto.PaymentRequest;
 import com.microinvent.sales.web.dto.PaymentResult;
 import java.math.BigDecimal;
@@ -44,6 +46,7 @@ class PaymentServiceTest {
 
     private PaymentRepository payments;
     private SalesDocumentDao documents;
+    private SalesReturnRepository salesReturns;
     private ProcurementClient procurement;
     private ReceiptPaymentSyncDao receiptLocks;
     private ReceiptPaymentSync receiptSync;
@@ -53,10 +56,11 @@ class PaymentServiceTest {
     void setUp() {
         payments = mock(PaymentRepository.class);
         documents = mock(SalesDocumentDao.class);
+        salesReturns = mock(SalesReturnRepository.class);
         procurement = mock(ProcurementClient.class);
         receiptLocks = mock(ReceiptPaymentSyncDao.class);
         receiptSync = mock(ReceiptPaymentSync.class);
-        service = new PaymentService(payments, documents, procurement, receiptLocks, receiptSync,
+        service = new PaymentService(payments, documents, salesReturns, procurement, receiptLocks, receiptSync,
                 TransactionOperations.withoutTransaction(), CLOCK);
         when(payments.saveAndFlush(any(Payment.class))).thenAnswer(inv -> {
             Payment p = inv.getArgument(0);
@@ -151,6 +155,33 @@ class PaymentServiceTest {
     }
 
     @Test
+    void slipWithCompletedReturnRefundsOnlyOverpaymentAndPointsToSalesReturn() {
+        // Trả đủ 1.000.000 rồi trả hàng: tiền khách được nằm ở refundAmount của phiếu đổi trả, returned_credit = 0
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "1000000", "0")));
+        when(salesReturns.existsByExportSlipIdAndStatusIn(eq(10), any())).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> {
+                    assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR);
+                    assertThat(((BusinessException) t).getDetails().toString()).contains("SALES_RETURN");
+                });
+
+        // Phiếu hàng đổi được bù 300.000 (returned_credit) mà khách vẫn trả đủ 1.000.000 → dư 300.000, hoàn được
+        when(salesReturns.existsByExportSlipIdAndStatusIn(eq(10), any())).thenReturn(false);
+        SalesDocumentDao.SlipRow exchange = slip("SALE", "EXPORTED", "1000000", "0");
+        when(documents.lockSlip(10)).thenReturn(Optional.of(new SalesDocumentDao.SlipRow(exchange.id(),
+                exchange.code(), "SALE", 1, 3, NullNode.getInstance(), "EXPORTED", exchange.exportDate(),
+                exchange.totalAmount(), exchange.depositAmount(), exchange.paidAmount(), "PAID", null,
+                exchange.depositUsed(), exchange.createdAt(), new BigDecimal("300000"))));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "300000.01",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(payments, never()).saveAndFlush(any());
+
+        service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "300000", Payment.Method.CASH));
+        verify(documents).updateSlipPayment(10, new BigDecimal("700000"), "PAID");
+    }
+
+    @Test
     void onlyConfirmedOrExportedSaleSlipsTakePayments() {
         when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "PENDING", "0", "0")));
         assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "1",
@@ -187,6 +218,65 @@ class PaymentServiceTest {
     void rentalNotSupportedYet() {
         assertThatThrownBy(() -> service.create(req(Payment.RefType.RENTAL, Payment.Direction.IN, "1",
                 Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.BAD_REQUEST));
+    }
+
+    /** Phiếu đổi trả 10 nhận tại kho 1, hoàn tất 27/11, phải hoàn thật cho khách 900.000. */
+    private static SalesReturn salesReturn(SalesReturn.Status status) {
+        SalesReturn r = new SalesReturn();
+        r.setId(10);
+        r.setCode("PDT-2026-0010");
+        r.setReturnWarehouseId(1);
+        r.setStatus(status);
+        r.setRefundAmount(new BigDecimal("900000"));
+        r.setCompletedAt(LocalDateTime.of(2026, 11, 27, 9, 0));
+        return r;
+    }
+
+    @Test
+    void salesReturnRefundLimitedToRefundAmountAndLeavesSlipUntouched() {
+        when(salesReturns.lock(10)).thenReturn(Optional.of(salesReturn(SalesReturn.Status.COMPLETED)));
+        when(payments.findByRefTypeAndRefIdOrderByPaidAtAscIdAsc(Payment.RefType.SALES_RETURN, 10))
+                .thenReturn(List.of(paid(Payment.Direction.OUT, "500000")));
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.OUT, "400000.01",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+
+        PaymentResult r = service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.OUT, "400000",
+                Payment.Method.CASH));
+        assertThat(r.document().refType()).isEqualTo(Payment.RefType.SALES_RETURN);
+        assertThat(r.document().paidAmount()).isEqualByComparingTo("900000");
+        assertThat(r.document().outstanding()).isEqualByComparingTo("0");
+        assertThat(r.document().paymentStatus()).isEqualTo("PAID");
+        verify(documents, never()).updateSlipPayment(any(), any(), any());
+    }
+
+    @Test
+    void salesReturnRefundRules() {
+        // chiều IN / trừ cọc → 400, không cần đọc phiếu
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.IN, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.OUT, "1",
+                Payment.Method.DEPOSIT_DEDUCT))).satisfies(t -> assertThat(code(t))
+                .isEqualTo(ErrorCode.VALIDATION_ERROR));
+        // không có phiếu → 404
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.NOT_FOUND));
+        // chưa hoàn tất → 409
+        when(salesReturns.lock(10)).thenReturn(Optional.of(salesReturn(SalesReturn.Status.COMPLETING)));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.CONFLICT));
+        // kho khác → 403
+        when(salesReturns.lock(10)).thenReturn(Optional.of(salesReturn(SalesReturn.Status.COMPLETED)));
+        login("SALES", false, Set.of(2L));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.SALES_RETURN, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.WAREHOUSE_FORBIDDEN));
+        // trước ngày hoàn tất → 400
+        login("SALES", false, Set.of(1L));
+        PaymentRequest early = new PaymentRequest(Payment.RefType.SALES_RETURN, 10, Payment.Direction.OUT,
+                BigDecimal.ONE, Payment.Method.CASH, null, LocalDateTime.of(2026, 11, 26, 9, 0), null);
+        assertThatThrownBy(() -> service.create(early))
+                .satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(payments, never()).saveAndFlush(any());
     }
 
     @Test
