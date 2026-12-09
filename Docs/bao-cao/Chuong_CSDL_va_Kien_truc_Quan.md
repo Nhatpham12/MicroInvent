@@ -243,7 +243,9 @@ Ghi chú nghiệp vụ gắn với dữ liệu:
 - **Công nợ sau đổi / trả**: còn nợ = `total_amount − paid_amount − returned_credit`. Hoàn tất đổi trả trừ phần
   khách được vào nợ phiếu gốc, rồi phiếu hàng đổi, dư mới hoàn tiền thật (`refund_amount`). Tiền hoàn thật ghi vào
   `payments` theo phiếu đổi trả (`ref_type = SALES_RETURN`, chỉ OUT, tổng ≤ `refund_amount`, khóa dòng
-  `sales_returns`), không đụng `paid_amount` của phiếu gốc, nên công nợ không "hiện lại".
+  `sales_returns`), không đụng `paid_amount` của phiếu gốc, nên công nợ không "hiện lại". Phiếu bán đã có đổi trả
+  hoàn tất (hoặc có `returned_credit > 0`) chỉ hoàn tiền mặt / chuyển khoản ở chính phiếu đó tới phần khách trả dư
+  (`paid_amount + returned_credit − total_amount`); phần còn lại báo lỗi và chỉ sang `SALES_RETURN`.
 - **Thuê / mượn**: tiền thuê tính theo ngày thực. Mỗi lượt trả chốt SL × giá/ngày × số ngày từ ngày bắt đầu tới ngày
   trả (không quá hạn trả, tối thiểu 1 ngày) vào `rental_return_items.rent_amount`. `total_rent` = Σ tiền đã chốt;
   phần chưa trả tính lúc đọc, tới min(hôm nay, hạn trả). Phạt khi quá hạn ≥ 10 ngày (`RENT_PENALTY_GRACE_DAYS`) = số

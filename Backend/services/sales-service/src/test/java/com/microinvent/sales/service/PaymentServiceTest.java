@@ -155,6 +155,33 @@ class PaymentServiceTest {
     }
 
     @Test
+    void slipWithCompletedReturnRefundsOnlyOverpaymentAndPointsToSalesReturn() {
+        // Trả đủ 1.000.000 rồi trả hàng: tiền khách được nằm ở refundAmount của phiếu đổi trả, returned_credit = 0
+        when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "EXPORTED", "1000000", "0")));
+        when(salesReturns.existsByExportSlipIdAndStatusIn(eq(10), any())).thenReturn(true);
+
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "1",
+                Payment.Method.CASH))).satisfies(t -> {
+                    assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR);
+                    assertThat(((BusinessException) t).getDetails().toString()).contains("SALES_RETURN");
+                });
+
+        // Phiếu hàng đổi được bù 300.000 (returned_credit) mà khách vẫn trả đủ 1.000.000 → dư 300.000, hoàn được
+        when(salesReturns.existsByExportSlipIdAndStatusIn(eq(10), any())).thenReturn(false);
+        SalesDocumentDao.SlipRow exchange = slip("SALE", "EXPORTED", "1000000", "0");
+        when(documents.lockSlip(10)).thenReturn(Optional.of(new SalesDocumentDao.SlipRow(exchange.id(),
+                exchange.code(), "SALE", 1, 3, NullNode.getInstance(), "EXPORTED", exchange.exportDate(),
+                exchange.totalAmount(), exchange.depositAmount(), exchange.paidAmount(), "PAID", null,
+                exchange.depositUsed(), exchange.createdAt(), new BigDecimal("300000"))));
+        assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "300000.01",
+                Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(payments, never()).saveAndFlush(any());
+
+        service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.OUT, "300000", Payment.Method.CASH));
+        verify(documents).updateSlipPayment(10, new BigDecimal("700000"), "PAID");
+    }
+
+    @Test
     void onlyConfirmedOrExportedSaleSlipsTakePayments() {
         when(documents.lockSlip(10)).thenReturn(Optional.of(slip("SALE", "PENDING", "0", "0")));
         assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "1",
