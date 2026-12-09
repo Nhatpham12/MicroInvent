@@ -182,6 +182,16 @@ public class PaymentService {
         } else if (amount.compareTo(slip.cashPaid()) > 0) {
             throw invalid("amount", "Số tiền hoàn vượt số khách đã trả bằng tiền mặt / chuyển khoản ("
                     + slip.cashPaid().toPlainString() + "); phần trừ cọc thì trả lại vào cọc (method DEPOSIT_DEDUCT)");
+        } else if (hasCompletedReturn(slip)) {
+            // Tiền khách được do trả hàng đã trừ nợ phiếu này / nằm ở refundAmount của phiếu đổi trả. Hoàn ở đây làm
+            // giảm paid_amount → công nợ ảo hiện lại. Chỉ cho hoàn phần khách trả dư (nếu có).
+            BigDecimal overpaid = slip.paidAmount().add(slip.returnedCredit()).subtract(slip.totalAmount())
+                    .max(BigDecimal.ZERO);
+            if (amount.compareTo(overpaid) > 0) {
+                throw invalid("amount", "Phiếu đã có đổi trả: ở phiếu này chỉ hoàn được phần khách trả dư ("
+                        + overpaid.toPlainString() + "); tiền hoàn do trả hàng ghi theo phiếu đổi trả"
+                        + " (refType SALES_RETURN)");
+            }
         }
         Payment p = payments.saveAndFlush(newPayment(req, paidAt, key));
         BigDecimal paid = slip.paidAmount().add(p.signedFor(Payment.Direction.IN));
@@ -191,6 +201,12 @@ public class PaymentService {
                 : slip.depositUsed();
         BigDecimal depositRemaining = slip.depositAmount().subtract(depositUsed).max(BigDecimal.ZERO);
         return new PaymentResult(PaymentResponse.of(p), slipDocument(slip, paid, status, depositRemaining));
+    }
+
+    /** Đã trừ công nợ do đổi / trả: phiếu là phiếu hàng đổi được bù, hoặc là phiếu gốc của phiếu đổi trả đã chốt. */
+    private boolean hasCompletedReturn(SalesDocumentDao.SlipRow slip) {
+        return slip.returnedCredit().signum() > 0 || salesReturns.existsByExportSlipIdAndStatusIn(slip.id(),
+                Set.of(SalesReturn.Status.COMPLETED, SalesReturn.Status.COMPLETING));
     }
 
     private static PaymentResult.Document slipDocument(SalesDocumentDao.SlipRow slip, BigDecimal paid, String status,
