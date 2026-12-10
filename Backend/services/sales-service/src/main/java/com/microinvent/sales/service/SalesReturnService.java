@@ -68,6 +68,7 @@ public class SalesReturnService {
 
     static final String PREFIX = "PDT";
     static final String REF_TYPE = "SALES_RETURN";
+    private static final String ENTITY = "SALES_RETURN";
 
     private static final Logger log = LoggerFactory.getLogger(SalesReturnService.class);
 
@@ -79,12 +80,14 @@ public class SalesReturnService {
     private final OutboxWriter outbox;
     private final SalesReturnPolicy policy;
     private final Clock clock;
+    private final SalesAudit audit;
     /** Transaction riêng sau khi lần hoàn tất rollback (ghi COMPLETING). */
     private final TransactionTemplate afterRollbackTx;
 
     public SalesReturnService(SalesReturnRepository returns, ExportSlipRepository slips, ExportSlipService exportSlips,
             InventoryClient inventory, CatalogClient catalog, OutboxWriter outbox, SalesReturnPolicy policy,
-            Clock clock, PlatformTransactionManager txManager) {
+            Clock clock, PlatformTransactionManager txManager, SalesAudit audit) {
+        this.audit = audit;
         this.returns = returns;
         this.slips = slips;
         this.exportSlips = exportSlips;
@@ -169,6 +172,7 @@ public class SalesReturnService {
         if (exchangeSlipId != null) {
             slips.findById(exchangeSlipId).orElseThrow().setNote("Hàng đổi cho phiếu " + r.getCode());
         }
+        audit.record("CREATE", ENTITY, r.getId(), r.getReturnWarehouseId(), null, snapshot(r));
         return SalesReturnResponse.of(r, true);
     }
 
@@ -337,11 +341,14 @@ public class SalesReturnService {
                 r.getReturnWarehouseId(), null, r.getExportSlipId(), id, ExportSlipService.currentUserId(), lines);
         stockChange(stockTouched, () -> ExportSlipService.downstream(() -> inventory.returnIn(returnKey(r), request)));
         applyCredit(r, exchange);
+        SalesReturn.Status oldStatus = r.getStatus();
         r.setStatus(SalesReturn.Status.COMPLETED);
         r.setCompletedBy(ExportSlipService.currentUserId());
         r.setCompletedAt(LocalDateTime.now(clock));
         outbox.append(EventTypes.RETURN_COMPLETED, REF_TYPE, id,
                 completedPayload(r, slips.findById(r.getExportSlipId()).orElseThrow()));
+        audit.record("COMPLETE", ENTITY, id, r.getReturnWarehouseId(), SalesAudit.snapshot("status", oldStatus),
+                snapshot(r));
         return SalesReturnResponse.of(r, true);
     }
 
@@ -436,7 +443,20 @@ public class SalesReturnService {
         if (r.getNewExportSlipId() != null) {
             exportSlips.cancel(r.getNewExportSlipId());
         }
+        audit.record("CANCEL", ENTITY, id, r.getReturnWarehouseId(),
+                SalesAudit.snapshot("status", SalesReturn.Status.DRAFT),
+                SalesAudit.snapshot("code", r.getCode(), "status", r.getStatus()));
         return SalesReturnResponse.of(r, true);
+    }
+
+    /** Ảnh chụp cho nhật ký: mã, trạng thái, phiếu xuất gốc, loại, phí, hoàn tiền, các dòng trả. */
+    private static Map<String, Object> snapshot(SalesReturn r) {
+        return SalesAudit.snapshot("code", r.getCode(), "status", r.getStatus(), "exportSlipId", r.getExportSlipId(),
+                "returnType", r.getReturnType(), "returnValue", r.getReturnValue(), "exchangeValue",
+                r.getExchangeValue(), "feeAmount", r.getFeeAmount(), "refundAmount", r.getRefundAmount(),
+                "amountDue", r.getAmountDue(), "newExportSlipId", r.getNewExportSlipId(), "lines",
+                r.getItems().stream().map(i -> SalesAudit.snapshot("productId", i.getProductId(), "qty", i.getQty(),
+                        "condition", i.getItemCondition())).toList());
     }
 
     /**

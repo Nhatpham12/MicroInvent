@@ -94,12 +94,14 @@ public class TransferService {
     private final BigDecimal approvalThreshold;
     private final TransferOverdueSettings overdueSettings;
     private final TransactionTemplate readOnlyTx;
+    private final InventoryAudit audit;
 
     public TransferService(StockTransferRepository transfers, WarehouseRepository warehouses,
             StockBalanceRepository balances, StockItemRepository items, StockHoldRepository holds,
             StockMovementRepository movements, InternalStockService stock, CatalogClient catalog, OutboxWriter outbox,
             Clock clock, @Value("${microinvent.transfer.approval-threshold:0}") BigDecimal approvalThreshold,
-            TransferOverdueSettings overdueSettings, PlatformTransactionManager txManager) {
+            TransferOverdueSettings overdueSettings, PlatformTransactionManager txManager, InventoryAudit audit) {
+        this.audit = audit;
         this.transfers = transfers;
         this.warehouses = warehouses;
         this.balances = balances;
@@ -193,7 +195,9 @@ public class TransferService {
         t.setCode(nextCode(LocalDate.now(clock).getYear()));
         t.setCreatedBy(currentUserId());
         apply(t, req);
-        return view(transfers.save(t));
+        transfers.save(t);
+        audit("CREATE", t, t.getFromWarehouseId(), null, lines(t));
+        return view(t);
     }
 
     /** Chỉ sửa khi DRAFT (phiếu bị từ chối cũng quay về DRAFT). */
@@ -201,7 +205,9 @@ public class TransferService {
         StockTransfer t = lock(id);
         checkAccess(t.getFromWarehouseId());
         requireStatus(t, "sửa", StockTransfer.Status.DRAFT);
+        Map<String, Object> before = lines(t);
         apply(t, req);
+        audit("UPDATE", t, t.getFromWarehouseId(), before, lines(t));
         return view(t);
     }
 
@@ -261,6 +267,8 @@ public class TransferService {
         Map<String, Object> payload = payload(t);
         payload.put("autoApproved", autoApproved);
         outbox.append(EVENT_SUBMITTED, AGGREGATE, t.getId(), payload);
+        audit("SUBMIT", t, t.getFromWarehouseId(), status(StockTransfer.Status.DRAFT),
+                InventoryAudit.snapshot("totalValue", t.getTotalValue(), "autoApproved", autoApproved));
         return view(t);
     }
 
@@ -270,6 +278,7 @@ public class TransferService {
         requireStatus(t, "duyệt", StockTransfer.Status.PENDING);
         t.setStatus(StockTransfer.Status.APPROVED);
         t.setApprovedBy(currentUserId());
+        audit("APPROVE", t, t.getFromWarehouseId(), status(StockTransfer.Status.PENDING), Map.of());
         return view(t);
     }
 
@@ -282,6 +291,8 @@ public class TransferService {
         t.setStatus(StockTransfer.Status.DRAFT);
         t.setRejectReason(req.reason().trim());
         t.setApprovedBy(null);
+        audit("REJECT", t, t.getFromWarehouseId(), status(StockTransfer.Status.PENDING),
+                InventoryAudit.snapshot("reason", t.getRejectReason()));
         return view(t);
     }
 
@@ -291,10 +302,12 @@ public class TransferService {
         checkAccess(t.getFromWarehouseId());
         requireStatus(t, "hủy (chỉ hủy được phiếu chưa xuất)", StockTransfer.Status.DRAFT,
                 StockTransfer.Status.PENDING, StockTransfer.Status.APPROVED);
-        if (t.getStatus() != StockTransfer.Status.DRAFT) {
+        StockTransfer.Status old = t.getStatus();
+        if (old != StockTransfer.Status.DRAFT) {
             stock.release(new StockReleaseRequest(StockHold.RefType.TRANSFER, t.getId()));
         }
         t.setStatus(StockTransfer.Status.CANCELLED);
+        audit("CANCEL", t, t.getFromWarehouseId(), status(old), Map.of());
         return view(t);
     }
 
@@ -387,6 +400,7 @@ public class TransferService {
             }
         }
         outbox.append(EVENT_SHIPPED, AGGREGATE, t.getId(), payload(t));
+        audit("SHIP", t, t.getFromWarehouseId(), status(StockTransfer.Status.APPROVED), Map.of());
         return view(t);
     }
 
@@ -478,6 +492,9 @@ public class TransferService {
         if (hasDiscrepancy) {
             outbox.append(EVENT_DISCREPANCY, AGGREGATE, t.getId(), payload(t));
         }
+        audit("RECEIVE", t, t.getToWarehouseId(), status(StockTransfer.Status.IN_TRANSIT), InventoryAudit.snapshot(
+                "lines", t.getItems().stream().map(i -> InventoryAudit.snapshot("productId", i.getProductId(),
+                        "qtySent", i.getQtySent(), "qtyReceived", i.getQtyReceived())).toList()));
         return view(t);
     }
 
@@ -565,6 +582,9 @@ public class TransferService {
         d.setResolvedBy(currentUserId());
         d.setResolvedAt(LocalDateTime.now(clock));
         d.setNote(trimToNull(req.note()));
+        audit("RESOLVE_DISCREPANCY", t, t.getToWarehouseId(), null, InventoryAudit.snapshot("discrepancyId",
+                d.getId(), "diffType", d.getDiffType(), "qtyDiff", d.getQtyDiff(), "resolution", res,
+                "note", d.getNote()));
         return view(t);
     }
 
@@ -673,8 +693,31 @@ public class TransferService {
         if (pending > 0) {
             throw new BusinessException(ErrorCode.CONFLICT, "Còn " + pending + " sai lệch chưa xử lý");
         }
+        StockTransfer.Status old = t.getStatus();
         t.setStatus(StockTransfer.Status.COMPLETED);
+        audit("COMPLETE", t, t.getToWarehouseId(), status(old), Map.of());
         return view(t);
+    }
+
+    // ------------------------------------------------------------------ nhật ký thao tác
+
+    /** after = mã + trạng thái hiện tại + {@code extra}; warehouseId = kho thực hiện thao tác. */
+    private void audit(String action, StockTransfer t, Integer warehouseId, Map<String, Object> before,
+            Map<String, Object> extra) {
+        Map<String, Object> after = InventoryAudit.snapshot("code", t.getCode(), "status", t.getStatus());
+        after.putAll(extra);
+        audit.record(action, AGGREGATE, t.getId(), warehouseId, before, after);
+    }
+
+    private static Map<String, Object> status(StockTransfer.Status s) {
+        return InventoryAudit.snapshot("status", s);
+    }
+
+    private static Map<String, Object> lines(StockTransfer t) {
+        return InventoryAudit.snapshot("fromWarehouseId", t.getFromWarehouseId(), "toWarehouseId",
+                t.getToWarehouseId(), "expectedDate", t.getExpectedDate() == null ? null : t.getExpectedDate().toString(),
+                "items", t.getItems().stream().map(i -> InventoryAudit.snapshot("productId", i.getProductId(),
+                        "qtySent", i.getQtySent(), "serialsSent", i.getSerialsSent())).toList());
     }
 
     // ------------------------------------------------------------------ khóa tồn / serial

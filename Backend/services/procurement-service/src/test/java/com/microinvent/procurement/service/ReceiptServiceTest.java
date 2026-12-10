@@ -7,9 +7,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.endsWith;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -63,7 +65,7 @@ class ReceiptServiceTest {
         outbox = mock(OutboxEventRepository.class);
         inventory = mock(InventoryClient.class);
         catalog = mock(CatalogClient.class);
-        service = new ReceiptService(receipts, outbox, inventory, catalog);
+        service = new ReceiptService(receipts, outbox, inventory, catalog, new ProcurementAudit(outbox));
         UserContextHolder.set(STOREKEEPER);
         when(receipts.save(any(GoodsReceipt.class))).thenAnswer(inv -> {
             saved = inv.getArgument(0);
@@ -167,6 +169,7 @@ class ReceiptServiceTest {
     void confirmReceivesStockOnceAndWritesOutbox() {
         GoodsReceipt draft = draft();
         when(receipts.lock(7)).thenReturn(Optional.of(draft));
+        clearInvocations(outbox);
 
         service.confirm(7);
 
@@ -177,9 +180,14 @@ class ReceiptServiceTest {
                 .containsExactly(List.of("SN-1", "SN-2"), null);
         assertThat(draft.getStatus()).isEqualTo(GoodsReceipt.Status.CONFIRMED);
         ArgumentCaptor<OutboxEvent> ev = ArgumentCaptor.forClass(OutboxEvent.class);
-        verify(outbox).save(ev.capture());
-        assertThat(ev.getValue().getEventType()).isEqualTo("receipt.confirmed");
-        assertThat(ev.getValue().getEventId()).hasSize(36);
+        verify(outbox, times(2)).save(ev.capture());
+        assertThat(ev.getAllValues()).extracting(OutboxEvent::getEventType)
+                .containsExactly("receipt.confirmed", "audit.log");
+        assertThat(ev.getAllValues().get(0).getEventId()).hasSize(36);
+        Map<String, Object> audit = ev.getAllValues().get(1).getPayload();
+        assertThat(audit).containsEntry("service", "procurement-service").containsEntry("action", "CONFIRM")
+                .containsEntry("entity", "RECEIPT").containsEntry("entityId", "7").containsEntry("userId", 4L)
+                .containsEntry("warehouseId", 1L);
 
         assertThatThrownBy(() -> service.confirm(7)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
     }
@@ -190,10 +198,28 @@ class ReceiptServiceTest {
         when(receipts.lock(7)).thenReturn(Optional.of(draft));
         when(inventory.receive(anyString(), any()))
                 .thenThrow(new BusinessException(ErrorCode.CONFLICT, "Serial đã tồn tại trong hệ thống"));
+        clearInvocations(outbox);
 
         assertThatThrownBy(() -> service.confirm(7)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
         assertThat(draft.getStatus()).isEqualTo(GoodsReceipt.Status.DRAFT);
         verify(outbox, never()).save(any());
+    }
+
+    @Test
+    void confirmCancelUpdateOfOtherWarehouseForbidden() {
+        GoodsReceipt draft = draft();
+        when(receipts.lock(7)).thenReturn(Optional.of(draft));
+        // Thủ kho chỉ có kho 2: phiếu của kho 1 không xác nhận / hủy / kéo về kho 2 được.
+        UserContextHolder.set(new UserContext(5L, "thukho2", Set.of("STOREKEEPER"), Set.of(2L), false, 2L));
+
+        assertThatThrownBy(() -> service.confirm(7)).extracting("code").isEqualTo(ErrorCode.WAREHOUSE_FORBIDDEN);
+        assertThatThrownBy(() -> service.cancel(7)).extracting("code").isEqualTo(ErrorCode.WAREHOUSE_FORBIDDEN);
+        ReceiptRequest toOwn = new ReceiptRequest(2, null, 3, null, null, "HĐ-01", null, null, VatRate.NONE, null,
+                List.of(line(7, 1, "1", null)));
+        assertThatThrownBy(() -> service.update(7, toOwn)).extracting("code")
+                .isEqualTo(ErrorCode.WAREHOUSE_FORBIDDEN);
+        assertThat(draft.getStatus()).isEqualTo(GoodsReceipt.Status.DRAFT);
+        verify(inventory, never()).receive(anyString(), any());
     }
 
     @Test

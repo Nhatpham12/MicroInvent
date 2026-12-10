@@ -67,7 +67,7 @@ class ExportSlipServiceTest {
         catalog = mock(CatalogClient.class);
         outbox = mock(OutboxWriter.class);
         service = new ExportSlipService(slips, inventory, catalog, outbox,
-                mock(org.springframework.transaction.PlatformTransactionManager.class));
+                mock(org.springframework.transaction.PlatformTransactionManager.class), new SalesAudit(outbox));
         when(inventory.warehouse(any())).thenAnswer(inv -> warehouse(inv.getArgument(0), "ACTIVE", false));
         UserContextHolder.set(STOREKEEPER);
         when(slips.saveAndFlush(any(ExportSlip.class))).thenAnswer(inv -> {
@@ -183,6 +183,9 @@ class ExportSlipServiceTest {
         assertThat(r.lines().get(0).warrantyUntil()).isEqualTo(LocalDate.now().plusMonths(12));
         assertThat(r.lines().get(1).warrantyUntil()).isNull();
         verify(outbox).append(eq("export.exported"), eq("EXPORT_SLIP"), eq(9), anyMap());
+        verify(outbox).append(eq("audit.log"), eq("EXPORT_SLIP"), eq(9), org.mockito.ArgumentMatchers.argThat(
+                m -> "EXPORT".equals(m.get("action")) && "sales-service".equals(m.get("service"))
+                        && Long.valueOf(4).equals(m.get("userId"))));
 
         assertThatThrownBy(() -> service.export(9)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
         assertThatThrownBy(() -> service.cancel(9)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
@@ -191,6 +194,7 @@ class ExportSlipServiceTest {
     @Test
     void exportFailureKeepsConfirmedAndNoEvent() {
         ExportSlip s = confirmedSlip();
+        org.mockito.Mockito.clearInvocations(outbox); // bỏ nhật ký CREATE / CONFIRM lúc dựng phiếu
         when(inventory.commit(anyString(), any())).thenThrow(new IllegalStateException("connection refused"));
 
         assertThatThrownBy(() -> service.export(9)).extracting("code").isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);

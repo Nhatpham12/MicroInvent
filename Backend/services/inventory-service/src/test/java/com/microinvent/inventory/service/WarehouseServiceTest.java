@@ -51,7 +51,7 @@ class WarehouseServiceTest {
     void setUp() {
         repository = mock(WarehouseRepository.class);
         settings = mock(ProductWarehouseSettingRepository.class);
-        service = new WarehouseService(repository, settings);
+        service = new WarehouseService(repository, settings, org.mockito.Mockito.mock(InventoryAudit.class));
         when(repository.save(any(Warehouse.class))).thenAnswer(inv -> inv.getArgument(0));
         UserContextHolder.set(ADMIN);
     }

@@ -179,10 +179,16 @@ class SalesReturnIntegrationTest {
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("GOOD", "60000"),
                         org.assertj.core.groups.Tuple.tuple("DAMAGED", "700000"));
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_type = 'SALES_RETURN' "
-                + "AND aggregate_id = ?", String.class, r.id())).containsExactly("return.completed");
+                + "AND aggregate_id = ? AND event_type <> 'audit.log'", String.class, r.id()))
+                .containsExactly("return.completed");
+        // Nhật ký thao tác: lập phiếu + hoàn tất
+        assertThat(jdbc.queryForList("SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) FROM outbox_events "
+                + "WHERE aggregate_type = 'SALES_RETURN' AND aggregate_id = ? AND event_type = 'audit.log' ORDER BY id",
+                String.class, r.id())).containsExactly("CREATE", "COMPLETE");
         // payload cho report-service (Docs/api/report-events.md): kho / khách / nhân viên của phiếu bán gốc
         com.fasterxml.jackson.databind.JsonNode ev = JSON.readTree(jdbc.queryForObject("SELECT payload FROM "
-                + "outbox_events WHERE aggregate_type = 'SALES_RETURN' AND aggregate_id = ?", String.class, r.id()));
+                + "outbox_events WHERE aggregate_type = 'SALES_RETURN' AND aggregate_id = ? "
+                + "AND event_type = 'return.completed'", String.class, r.id()));
         assertThat(ev.path("warehouseId").asInt()).isEqualTo(1);
         assertThat(ev.path("returnWarehouseId").asInt()).isEqualTo(2);
         assertThat(ev.path("customerId").asInt()).isEqualTo(5);

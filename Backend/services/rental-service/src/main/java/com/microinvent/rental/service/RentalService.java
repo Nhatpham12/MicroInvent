@@ -79,12 +79,14 @@ public class RentalService {
     private final int penaltyGraceDays;
     private final int dueSoonDays;
     private final int maxBackdateDays;
+    private final RentalAudit audit;
 
     public RentalService(RentalContractRepository contracts, RentalReturnRepository returns,
             InventoryClient inventory, CatalogClient catalog, OutboxWriter outbox, Clock clock,
             @Value("${microinvent.rental.penalty-grace-days:10}") int penaltyGraceDays,
             @Value("${microinvent.rental.due-soon-days:7}") int dueSoonDays,
-            @Value("${microinvent.rental.max-backdate-days:7}") int maxBackdateDays) {
+            @Value("${microinvent.rental.max-backdate-days:7}") int maxBackdateDays, RentalAudit audit) {
+        this.audit = audit;
         this.contracts = contracts;
         this.returns = returns;
         this.inventory = inventory;
@@ -217,6 +219,7 @@ public class RentalService {
         c.getItems().forEach(i -> i.setUnitCost(unitCost.get(i.getProductId())));
         c.setCode(nextCode(req.rentalType() == RentalContract.Type.RENT ? "PCT" : "PCM", today.getYear()));
         outbox.append(EventTypes.RENTAL_CREATED, REF_TYPE, id, createdPayload(c));
+        audit.record("CREATE", REF_TYPE, id, c.getWarehouseId(), null, snapshot(c));
         return RentalResponse.of(c, today, true);
     }
 
@@ -295,6 +298,7 @@ public class RentalService {
         RentalContract c = lock(id);
         checkAccess(c.getWarehouseId());
         requireOpen(c, "sửa");
+        Map<String, Object> before = editable(c);
         if (req.dueDate() != null) {
             if (!req.dueDate().isAfter(c.getStartDate())) {
                 throw invalid("dueDate", "Hạn trả phải sau ngày bắt đầu");
@@ -317,6 +321,7 @@ public class RentalService {
         if (req.note() != null) {
             c.setNote(trimToNull(req.note()));
         }
+        audit.record("UPDATE", REF_TYPE, id, c.getWarehouseId(), before, editable(c));
         return RentalResponse.of(c, today(), true);
     }
 
@@ -348,7 +353,14 @@ public class RentalService {
             }
             checkReturnLine(i, l);
         }
-        doReturn(c, req.returnWarehouseId(), date, trimToNull(req.note()), req.items(), false);
+        RentalContract.Status oldStatus = c.getStatus();
+        RentalReturn r = doReturn(c, req.returnWarehouseId(), date, trimToNull(req.note()), req.items(), false);
+        audit.record("RETURN", REF_TYPE, id, req.returnWarehouseId(), RentalAudit.snapshot("status", oldStatus),
+                RentalAudit.snapshot("code", c.getCode(), "status", c.getStatus(), "returnId", r.getId(),
+                        "returnCode", r.getCode(), "returnDate", r.getReturnDate().toString(), "overdueDays",
+                        r.getOverdueDays(), "penaltyAmount", r.getPenaltyAmount(), "depositDeducted",
+                        r.getDepositDeducted(), "lines", req.items().stream().map(l -> RentalAudit.snapshot(
+                                "rentalItemId", l.rentalItemId(), "qty", l.qty())).toList()));
         return RentalResponse.of(c, today, true);
     }
 
@@ -492,7 +504,26 @@ public class RentalService {
                         RentalReturnItem.Condition.GOOD))
                 .toList();
         doReturn(c, c.getWarehouseId(), today(), "Hủy phiếu – nhận lại toàn bộ hàng", all, true);
+        audit.record("CANCEL", REF_TYPE, id, c.getWarehouseId(),
+                RentalAudit.snapshot("status", RentalContract.Status.ACTIVE),
+                RentalAudit.snapshot("code", c.getCode(), "status", c.getStatus()));
         return RentalResponse.of(c, today(), true);
+    }
+
+    // ------------------------------------------------------------------ nhật ký thao tác
+
+    private static Map<String, Object> snapshot(RentalContract c) {
+        return RentalAudit.snapshot("code", c.getCode(), "status", c.getStatus(), "rentalType", c.getRentalType(),
+                "warehouseId", c.getWarehouseId(), "customerId", c.getCustomerId(), "startDate",
+                c.getStartDate().toString(), "dueDate", c.getDueDate().toString(), "depositAmount",
+                c.getDepositAmount(), "lines", c.getItems().stream().map(i -> RentalAudit.snapshot("productId",
+                        i.getProductId(), "qty", i.getQty(), "dailyRate", i.getDailyRate())).toList());
+    }
+
+    /** Các trường sửa được (hạn trả, tiền cọc, ghi chú). */
+    private static Map<String, Object> editable(RentalContract c) {
+        return RentalAudit.snapshot("dueDate", c.getDueDate().toString(), "depositAmount", c.getDepositAmount(),
+                "note", c.getNote());
     }
 
     // ------------------------------------------------------------------ catalog
