@@ -61,7 +61,8 @@ class HoldServiceTest {
         items = mock(StockItemRepository.class);
         holds = mock(StockHoldRepository.class);
         movements = mock(StockMovementRepository.class);
-        service = new HoldService(warehouses, balances, items, holds, movements, CLOCK, 3);
+        service = new HoldService(warehouses, balances, items, holds, movements, CLOCK, 3,
+                org.mockito.Mockito.mock(InventoryAudit.class));
         UserContextHolder.set(SALES);
 
         Warehouse w = new Warehouse();

@@ -81,10 +81,12 @@ public class StocktakeService {
     private final CatalogClient catalog;
     private final OutboxWriter outbox;
     private final Clock clock;
+    private final InventoryAudit audit;
 
     public StocktakeService(StocktakeRepository stocktakes, WarehouseRepository warehouses,
             StockBalanceRepository balances, StockItemRepository items, StockMovementRepository movements,
-            CatalogClient catalog, OutboxWriter outbox, Clock clock) {
+            CatalogClient catalog, OutboxWriter outbox, Clock clock, InventoryAudit audit) {
+        this.audit = audit;
         this.stocktakes = stocktakes;
         this.warehouses = warehouses;
         this.balances = balances;
@@ -177,7 +179,10 @@ public class StocktakeService {
         if (s.isLockTransactions()) {
             warehouses.setStocktakeLocked(warehouseId, true);
         }
-        return view(stocktakes.save(s));
+        stocktakes.save(s);
+        audit.record("CREATE", AGGREGATE, s.getId(), warehouseId, null, InventoryAudit.snapshot("code", s.getCode(),
+                "status", s.getStatus(), "lockTransactions", s.isLockTransactions(), "totalLines", s.getItems().size()));
+        return view(s);
     }
 
     // ------------------------------------------------------------------ nhập số đếm
@@ -244,7 +249,12 @@ public class StocktakeService {
             i.setCountedAt(now);
             i.setNote(trimToNull(l.note()));
         }
+        Stocktake.Status old = s.getStatus();
         s.setStatus(Stocktake.Status.COUNTING);
+        audit.record("COUNT", AGGREGATE, s.getId(), s.getWarehouseId(), InventoryAudit.snapshot("status", old),
+                InventoryAudit.snapshot("code", s.getCode(), "status", s.getStatus(), "lines",
+                        lines.keySet().stream().map(p -> byProduct.get(p)).map(i -> InventoryAudit.snapshot(
+                                "productId", i.getProductId(), "actualQty", i.getActualQty())).toList()));
         return view(s);
     }
 
@@ -321,7 +331,10 @@ public class StocktakeService {
                     + String.join(", ", uncounted.subList(0, Math.min(10, uncounted.size())))
                     + (uncounted.size() > 10 ? "…" : ""));
         }
+        Stocktake.Status old = s.getStatus();
         s.setStatus(Stocktake.Status.PENDING_APPROVAL);
+        audit.record("SUBMIT", AGGREGATE, s.getId(), s.getWarehouseId(), InventoryAudit.snapshot("status", old),
+                InventoryAudit.snapshot("code", s.getCode(), "status", s.getStatus()));
         return view(s);
     }
 
@@ -521,8 +534,11 @@ public class StocktakeService {
         if (s.isLockTransactions()) {
             warehouses.setStocktakeLocked(s.getWarehouseId(), false);
         }
+        Stocktake.Status old = s.getStatus();
         s.setStatus(Stocktake.Status.CANCELLED);
         s.setCompletedAt(LocalDateTime.now(clock));
+        audit.record("CANCEL", AGGREGATE, s.getId(), s.getWarehouseId(), InventoryAudit.snapshot("status", old),
+                InventoryAudit.snapshot("code", s.getCode(), "status", s.getStatus()));
         return view(s);
     }
 

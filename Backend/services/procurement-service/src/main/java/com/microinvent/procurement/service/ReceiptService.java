@@ -45,15 +45,19 @@ import org.springframework.util.StringUtils;
 public class ReceiptService {
 
     public static final String PREFIX = "PNK";
+    private static final String ENTITY = "RECEIPT";
+
     static final Set<String> SORTABLE = Set.of("receiptDate", "code", "totalAmount", "createdAt", "id");
 
     private final GoodsReceiptRepository receipts;
     private final OutboxEventRepository outbox;
     private final InventoryClient inventory;
     private final CatalogClient catalog;
+    private final ProcurementAudit audit;
 
     public ReceiptService(GoodsReceiptRepository receipts, OutboxEventRepository outbox, InventoryClient inventory,
-            CatalogClient catalog) {
+            CatalogClient catalog, ProcurementAudit audit) {
+        this.audit = audit;
         this.receipts = receipts;
         this.outbox = outbox;
         this.inventory = inventory;
@@ -113,7 +117,9 @@ public class ReceiptService {
         r.setCode(nextCode(LocalDate.now().getYear()));
         r.setCreatedBy(currentUserId());
         apply(r, req);
-        return ReceiptResponse.of(receipts.save(r), true);
+        receipts.save(r);
+        audit.record("CREATE", ENTITY, r.getId(), r.getWarehouseId(), null, snapshot(r));
+        return ReceiptResponse.of(r, true);
     }
 
     /** Phiếu nháp: sửa thẳng. Phiếu đã xác nhận: đảo tồn theo dòng cũ rồi cộng theo dòng mới (lỗi → nhập lại dòng cũ). */
@@ -124,8 +130,10 @@ public class ReceiptService {
             throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã hủy, không sửa được");
         }
         requireUnpaid(r, "sửa");
+        Map<String, Object> old = snapshot(r);
         if (r.getStatus() == GoodsReceipt.Status.DRAFT) {
             apply(r, req);
+            audit.record("UPDATE", ENTITY, id, r.getWarehouseId(), old, snapshot(r));
             return ReceiptResponse.of(r, true);
         }
         InventoryClient.StockRequest before = stockRequest(r);
@@ -141,6 +149,7 @@ public class ReceiptService {
             throw ex;
         }
         addEvent("receipt.updated", r);
+        audit.record("UPDATE", ENTITY, id, r.getWarehouseId(), old, snapshot(r));
         return ReceiptResponse.of(r, true);
     }
 
@@ -155,6 +164,7 @@ public class ReceiptService {
         r.setConfirmedBy(currentUserId());
         r.setConfirmedAt(LocalDateTime.now());
         addEvent("receipt.confirmed", r);
+        audit.record("CONFIRM", ENTITY, id, r.getWarehouseId(), status(GoodsReceipt.Status.DRAFT), snapshot(r));
         return ReceiptResponse.of(r, true);
     }
 
@@ -164,13 +174,29 @@ public class ReceiptService {
         if (r.getStatus() == GoodsReceipt.Status.CANCELLED) {
             throw new BusinessException(ErrorCode.CONFLICT, "Phiếu đã hủy");
         }
+        GoodsReceipt.Status oldStatus = r.getStatus();
         requireUnpaid(r, "hủy");
         if (r.getStatus() == GoodsReceipt.Status.CONFIRMED) {
             downstream(() -> inventory.reverse(stockKey(r, "cancel"), stockRequest(r)));
             addEvent("receipt.cancelled", r);
         }
         r.setStatus(GoodsReceipt.Status.CANCELLED);
+        audit.record("CANCEL", ENTITY, id, r.getWarehouseId(), status(oldStatus),
+                ProcurementAudit.snapshot("code", r.getCode(), "status", r.getStatus()));
         return ReceiptResponse.of(r, true);
+    }
+
+    private static Map<String, Object> status(GoodsReceipt.Status s) {
+        return ProcurementAudit.snapshot("status", s);
+    }
+
+    /** Ảnh chụp cho nhật ký: mã, trạng thái, kho, NCC, tổng tiền, các dòng (không ghi serial – có thể rất dài). */
+    private static Map<String, Object> snapshot(GoodsReceipt r) {
+        return ProcurementAudit.snapshot("code", r.getCode(), "status", r.getStatus(), "warehouseId",
+                r.getWarehouseId(), "supplierId", r.getSupplierId(), "receiptDate",
+                r.getReceiptDate() == null ? null : r.getReceiptDate().toString(), "totalAmount", r.getTotalAmount(),
+                "lines", r.getItems().stream().map(i -> ProcurementAudit.snapshot("productId", i.getProductId(),
+                        "qty", i.getQty(), "unitPrice", i.getUnitPrice())).toList());
     }
 
     /**

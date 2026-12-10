@@ -67,15 +67,19 @@ public class ExportSlipService {
     static final int IN_FLIGHT_POLLS = 20;
     static final long IN_FLIGHT_POLL_MS = 500;
 
+    private static final String ENTITY = "EXPORT_SLIP";
+
     private final ExportSlipRepository slips;
     private final InventoryClient inventory;
     private final CatalogClient catalog;
     private final OutboxWriter outbox;
+    private final SalesAudit audit;
     /** Transaction riêng sau khi transaction chính rollback (đánh dấu phiếu mất hàng giữ). */
     private final TransactionTemplate afterRollbackTx;
 
     public ExportSlipService(ExportSlipRepository slips, InventoryClient inventory, CatalogClient catalog,
-            OutboxWriter outbox, PlatformTransactionManager txManager) {
+            OutboxWriter outbox, PlatformTransactionManager txManager, SalesAudit audit) {
+        this.audit = audit;
         this.slips = slips;
         this.inventory = inventory;
         this.catalog = catalog;
@@ -147,6 +151,7 @@ public class ExportSlipService {
         ExportSlipResponse.ReserveOutcome outcome = reserve(s);
         // Số phiếu lấy sau cùng: dòng doc_sequences khóa tới hết transaction, không khóa trong lúc gọi inventory
         s.setCode(nextCode(LocalDate.now().getYear()));
+        audit.record("CREATE", ENTITY, s.getId(), s.getWarehouseId(), null, snapshot(s));
         return ExportSlipResponse.of(s, true, outcome);
     }
 
@@ -192,6 +197,7 @@ public class ExportSlipService {
         requireUnpaid(s, "sửa");
         requireNotExchange(s, "sửa");
         checkAccess(req.warehouseId());
+        Map<String, Object> old = snapshot(s);
         boolean wasReserved = s.isStockReserved();
         InventoryClient.ReserveRequest before = reserveRequest(s);
         if (wasReserved) {
@@ -209,7 +215,9 @@ public class ExportSlipService {
         }
         s.setStockReserved(false);
         try {
-            return ExportSlipResponse.of(s, true, reserve(s));
+            ExportSlipResponse.ReserveOutcome outcome = reserve(s);
+            audit.record("UPDATE", ENTITY, id, s.getWarehouseId(), old, snapshot(s));
+            return ExportSlipResponse.of(s, true, outcome);
         } catch (BusinessException ex) {
             if (wasReserved) {
                 throw restore(id, before, ex); // trả hàng giữ về như cũ
@@ -348,6 +356,8 @@ public class ExportSlipService {
                 c.setCode(nextCode(LocalDate.now().getYear()));
                 childResponses.add(ExportSlipResponse.of(c, true, childOutcomes.get(i)));
             }
+            audit.record("SPLIT", ENTITY, id, s.getWarehouseId(), null, SalesAudit.snapshot("code", s.getCode(),
+                    "lines", lines(s), "children", children.stream().map(ExportSlipService::snapshot).toList()));
             return ExportSlipResponse.of(s, true, outcome, childResponses);
         } catch (BusinessException ex) {
             reserved.forEach(slipId -> releaseQuietly(slipId, "rollback"));
@@ -454,6 +464,8 @@ public class ExportSlipService {
         }
         s.setStatus(ExportSlip.Status.CONFIRMED);
         s.setConfirmedBy(currentUserId());
+        audit.record("CONFIRM", ENTITY, id, s.getWarehouseId(), status(ExportSlip.Status.PENDING),
+                SalesAudit.snapshot("code", s.getCode(), "status", s.getStatus()));
         return ExportSlipResponse.of(s, true);
     }
 
@@ -483,6 +495,8 @@ public class ExportSlipService {
         s.setExportDate(now);
         s.setExportedBy(currentUserId());
         outbox.append(EVENT_EXPORTED, REF_TYPE, id, exportedPayload(s));
+        audit.record("EXPORT", ENTITY, id, s.getWarehouseId(), status(ExportSlip.Status.CONFIRMED),
+                SalesAudit.snapshot("code", s.getCode(), "status", s.getStatus(), "totalAmount", s.getTotalAmount()));
         return ExportSlipResponse.of(s, true);
     }
 
@@ -492,12 +506,33 @@ public class ExportSlipService {
         requireNotExported(s, "hủy");
         requireUnpaid(s, "hủy");
         requireNotExchange(s, "hủy");
+        ExportSlip.Status oldStatus = s.getStatus();
         if (s.isStockReserved()) {
             release(id, "cancel");
         }
         s.setStockReserved(false);
         s.setStatus(ExportSlip.Status.CANCELLED);
+        audit.record("CANCEL", ENTITY, id, s.getWarehouseId(), status(oldStatus),
+                SalesAudit.snapshot("code", s.getCode(), "status", s.getStatus()));
         return ExportSlipResponse.of(s, true);
+    }
+
+    // ------------------------------------------------------------------ nhật ký thao tác
+
+    private static Map<String, Object> status(ExportSlip.Status s) {
+        return SalesAudit.snapshot("status", s);
+    }
+
+    /** Ảnh chụp cho nhật ký: mã, trạng thái, kho, khách, tiền, các dòng (không ghi serial – có thể rất dài). */
+    static Map<String, Object> snapshot(ExportSlip s) {
+        return SalesAudit.snapshot("code", s.getCode(), "status", s.getStatus(), "exportType", s.getExportType(),
+                "warehouseId", s.getWarehouseId(), "customerId", s.getCustomerId(), "totalAmount", s.getTotalAmount(),
+                "depositAmount", s.getDepositAmount(), "lines", lines(s));
+    }
+
+    private static List<Map<String, Object>> lines(ExportSlip s) {
+        return s.getItems().stream().map(i -> SalesAudit.snapshot("productId", i.getProductId(), "qty", i.getQty(),
+                "unitPrice", i.getUnitPrice())).toList();
     }
 
     // ------------------------------------------------------------------ giữ hàng

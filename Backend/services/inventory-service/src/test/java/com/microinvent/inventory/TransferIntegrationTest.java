@@ -244,9 +244,13 @@ class TransferIntegrationTest {
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(StockMovement.Type.TRANSFER_OUT, src, -5),
                         org.assertj.core.groups.Tuple.tuple(StockMovement.Type.TRANSFER_IN, dst, 3),
                         org.assertj.core.groups.Tuple.tuple(StockMovement.Type.TRANSFER_IN, src, 2));
-        assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
-                String.class, id)).containsExactly("transfer.submitted", "transfer.shipped", "transfer.received",
-                "transfer.discrepancy");
+        assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ?"
+                + " AND event_type <> 'audit.log' ORDER BY id", String.class, id)).containsExactly("transfer.submitted",
+                "transfer.shipped", "transfer.received", "transfer.discrepancy");
+        assertThat(jdbc.queryForList("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) FROM outbox_events
+                WHERE aggregate_type = 'TRANSFER' AND aggregate_id = ? AND event_type = 'audit.log' ORDER BY id""",
+                String.class, id)).startsWith("CREATE", "SUBMIT").contains("SHIP", "RECEIVE", "RESOLVE_DISCREPANCY");
         assertThat(pdf.render(id).content()).startsWith("%PDF".getBytes());
     }
 

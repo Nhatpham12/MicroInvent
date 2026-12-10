@@ -43,6 +43,8 @@ import org.springframework.util.StringUtils;
 @Transactional
 public class HoldService {
 
+    private static final String ENTITY = "HOLD";
+
     private final WarehouseRepository warehouses;
     private final StockBalanceRepository balances;
     private final StockItemRepository items;
@@ -50,10 +52,12 @@ public class HoldService {
     private final StockMovementRepository movements;
     private final Clock clock;
     private final int defaultDays;
+    private final InventoryAudit audit;
 
     public HoldService(WarehouseRepository warehouses, StockBalanceRepository balances, StockItemRepository items,
             StockHoldRepository holds, StockMovementRepository movements, Clock clock,
-            @Value("${microinvent.hold.default-days:3}") int defaultDays) {
+            @Value("${microinvent.hold.default-days:3}") int defaultDays, InventoryAudit audit) {
+        this.audit = audit;
         this.warehouses = warehouses;
         this.balances = balances;
         this.items = items;
@@ -125,6 +129,11 @@ public class HoldService {
             u.setCurrentRefId(null);
             result.add(HoldView.of(holds.save(hold(req, u.getId(), 1, expiresAt)), w.getName(), u.getSerial()));
         }
+        // Mỗi serial 1 lượt giữ nhưng là 1 thao tác của người dùng: ghi 1 dòng, entityId = lượt giữ đầu tiên.
+        audit.record("CREATE", ENTITY, result.get(0).id(), req.warehouseId(), null, InventoryAudit.snapshot(
+                "holdIds", result.stream().map(HoldView::id).toList(), "productId", req.productId(),
+                "qty", req.qty(), "serials", serials.isEmpty() ? null : serials, "customerId", req.customerId(),
+                "customerName", req.customerName(), "expiresAt", expiresAt.toString()));
         return result;
     }
 
@@ -138,14 +147,20 @@ public class HoldService {
         if (!req.expiresAt().isAfter(now) || (h.getExpiresAt() != null && !req.expiresAt().isAfter(h.getExpiresAt()))) {
             throw invalid("expiresAt", "Hạn giữ mới phải sau hạn hiện tại và sau thời điểm hiện tại");
         }
+        String oldExpiry = h.getExpiresAt() == null ? null : h.getExpiresAt().toString();
         h.setExpiresAt(req.expiresAt());
+        audit.record("EXTEND", ENTITY, id, h.getWarehouseId(), InventoryAudit.snapshot("expiresAt", oldExpiry),
+                InventoryAudit.snapshot("expiresAt", req.expiresAt().toString()));
         return view(h);
     }
 
     /** Nhả lượt giữ thủ công: trả lại tồn khả dụng, serial về AVAILABLE. Giữ cho chứng từ thì nhả qua chứng từ. */
     public HoldView release(Long id) {
         checkAccess(holds.findKey(id).orElseThrow(HoldService::notFound).getWarehouseId());
-        return view(finish(id, StockHold.Status.RELEASED, false));
+        StockHold h = finish(id, StockHold.Status.RELEASED, false);
+        audit.record("RELEASE", ENTITY, id, h.getWarehouseId(), InventoryAudit.snapshot("status", "ACTIVE"),
+                InventoryAudit.snapshot("status", h.getStatus(), "productId", h.getProductId(), "qty", h.getQty()));
+        return view(h);
     }
 
     /**
@@ -221,6 +236,9 @@ public class HoldService {
         m.setUnitCost(b.getAvgCost());
         m.setUserId(currentUserId());
         movements.save(m);
+        audit.record("MARK_DAMAGED", "DAMAGED", req.productId(), req.warehouseId(),
+                InventoryAudit.snapshot("qtyDamaged", before), InventoryAudit.snapshot("productId", req.productId(),
+                        "qty", req.qty(), "serials", serials.isEmpty() ? null : serials, "qtyDamaged", before + req.qty()));
         return new DamagedResult(b.getProductId(), b.getWarehouseId(), b.getQtyOnHand(), b.getQtyHold(),
                 b.getQtyDamaged(), b.available());
     }
