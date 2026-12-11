@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { authenticateMockUser } from './mockAuth'
+import { forgotPassword, getApiErrorMessage, login, resetPassword, verifyOtp } from '../../services/authApi'
 import './AuthPage.css'
 
 type AuthPageProps = {
@@ -75,6 +75,7 @@ function AuthPage({ mode }: AuthPageProps) {
   const [otp, setOtp] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [resetToken, setResetToken] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -85,7 +86,7 @@ function AuthPage({ mode }: AuthPageProps) {
     setError(message)
   }
 
-  function handleLogin(event: FormEvent<HTMLFormElement>) {
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -95,15 +96,15 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    if (!authenticateMockUser(username, password)) {
-      showError('Tài khoản demo không hợp lệ. Dùng admin / 123456 để đăng nhập.')
-      return
+    try {
+      await login(username.trim(), password)
+      navigate('/dashboard', { replace: true })
+    } catch (error) {
+      showError(getApiErrorMessage(error))
     }
-
-    navigate('/dashboard', { replace: true })
   }
 
-  function handleSendOtp(event: FormEvent<HTMLFormElement>) {
+  async function handleSendOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -113,11 +114,16 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setStep(2)
-    setNotice('Mã OTP sẽ được gửi tới email đã đăng ký khi kết nối API.')
+    try {
+      await forgotPassword(email.trim())
+      setStep(2)
+      setNotice('Mã OTP đã được yêu cầu. Kiểm tra email hoặc Mailpit trong môi trường dev.')
+    } catch (error) {
+      showError(getApiErrorMessage(error))
+    }
   }
 
-  function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
+  async function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -127,10 +133,16 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setStep(3)
+    try {
+      const response = await verifyOtp(email.trim(), otp.trim())
+      setResetToken(response.resetToken)
+      setStep(3)
+    } catch (error) {
+      showError(getApiErrorMessage(error))
+    }
   }
 
-  function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -145,12 +157,23 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setNotice('Biểu mẫu đã hợp lệ. Tính năng đặt lại mật khẩu sẽ hoạt động khi kết nối API.')
+    try {
+      await resetPassword(resetToken, newPassword)
+      setNotice('Mật khẩu đã được đặt lại. Bạn có thể đăng nhập bằng mật khẩu mới.')
+      setTimeout(() => navigate('/login'), 800)
+    } catch (error) {
+      showError(getApiErrorMessage(error))
+    }
   }
 
-  function handleResendOtp() {
+  async function handleResendOtp() {
     setError('')
-    setNotice('Có thể gửi lại mã OTP sau khi kết nối API.')
+    try {
+      await forgotPassword(email.trim())
+      setNotice('Đã yêu cầu gửi lại mã OTP.')
+    } catch (error) {
+      showError(getApiErrorMessage(error))
+    }
   }
 
   function returnToLogin() {
@@ -213,7 +236,7 @@ function AuthPage({ mode }: AuthPageProps) {
               </button>
               {import.meta.env.DEV && (
                 <p className="auth-helper">
-                  Demo: <strong>admin, manager, manager2, storekeeper, sales hoặc accountant / 123456</strong>. Chỉ dùng cho giao diện mẫu.
+                  Tài khoản dev: <strong>admin / Admin@123</strong>. Tài khoản khác: thukho / Thukho@123 hoặc banhang / Thukho@123.
                 </p>
               )}
             </form>

@@ -1,7 +1,8 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { mockSessionUser } from '../features/auth/mockSession'
-import { clearMockSession, hasMockRole } from '../features/auth/mockAuth'
+import { hasMockRole } from '../features/auth/mockAuth'
+import { logout } from '../services/authApi'
 import { useNotificationStore } from '../features/notifications/notificationStore'
 import './AppShell.css'
 
@@ -66,8 +67,8 @@ export function AppShell({ activePath, children }: AppShellProps) {
             <span className="profile-name">{mockSessionUser.displayName}</span>
             <span className="profile-chevron">⌄</span>
           </button>
-          <button className="logout-button" onClick={() => {
-            clearMockSession()
+          <button className="logout-button" onClick={async () => {
+            await logout()
             navigate('/login', { replace: true })
           }} type="button">Đăng xuất</button>
         </div>

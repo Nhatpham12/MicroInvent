@@ -1,3 +1,5 @@
+import { getAuthSession } from '../../services/apiClient'
+
 export type MockRole = 'ADMIN' | 'MANAGER' | 'STOREKEEPER' | 'SALES' | 'ACCOUNTANT'
 
 export type MockUser = {
@@ -36,6 +38,17 @@ function storedUsername() {
 }
 
 export function getMockSessionUser(): MockUser {
+  const authSession = getAuthSession()
+  if (authSession) {
+    const role = authSession.user.role as MockRole
+    return {
+      id: authSession.user.id,
+      username: authSession.user.username,
+      fullName: authSession.user.fullName,
+      displayName: authSession.user.fullName,
+      roles: [role],
+    }
+  }
   const username = storedUsername()
   return demoUsers.find((user) => user.username === username) ?? demoUsers[0]
 }

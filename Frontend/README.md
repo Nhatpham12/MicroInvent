@@ -9,6 +9,14 @@ npm ci
 npm run dev
 ```
 
+Copy `.env.example` to `.env` when the API gateway is not using the default local address.
+
+## API integration
+
+- Login, refresh, logout, forgot-password OTP, verify OTP, and reset-password use `http://localhost:8080/api/v1`.
+- The tenant header defaults to `tigernet`.
+- Development account: `admin / Admin@123`.
+
 ## Current screens
 
 - `/dashboard` — operational summary, pending-work list, recent sample activity, and shortcuts
