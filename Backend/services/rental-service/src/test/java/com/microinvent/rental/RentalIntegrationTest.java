@@ -155,8 +155,8 @@ class RentalIntegrationTest {
                 .containsExactly(null, List.of("SN-1", "SN-2"));
         verify(inventory).commit(matches("RENTAL:" + r.id() + ":\\d+:commit"),
                 eq(new InventoryClient.CommitRequest("RENTAL", r.id(), 7, "RENT")));
-        assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ?", String.class, r.id()))
-                .containsExactly("rental.created");
+        assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
+                String.class, r.id())).containsExactly("rental.created", "audit.log");
     }
 
     /**
@@ -305,8 +305,15 @@ class RentalIntegrationTest {
 
         assertCode(() -> rentals.returnItems(id, new RentalReturnRequest(1, null, null,
                 List.of(new RentalReturnRequest.ReturnLine(plainItem, 1, null, null)))), ErrorCode.CONFLICT);
-        assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
-                String.class, id)).containsExactly("rental.created", "rental.returned", "rental.returned");
+        assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ? "
+                + "AND event_type <> 'audit.log' ORDER BY id", String.class, id))
+                .containsExactly("rental.created", "rental.returned", "rental.returned");
+        // Nhật ký thao tác: lập phiếu + 2 lượt trả, lượt trả ghi kho nhận trả
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')), '@',
+                              JSON_EXTRACT(payload, '$.warehouseId'))
+                  FROM outbox_events WHERE aggregate_id = ? AND event_type = 'audit.log' ORDER BY id""",
+                String.class, id)).hasSize(3).first().asString().startsWith("CREATE@");
 
         // payload cho report-service (Docs/api/report-events.md): tiền thuê theo SL trả × giá/ngày × số ngày đã thuê,
         // phạt của từng lượt (không cộng dồn), kho xuất, người lập phiếu

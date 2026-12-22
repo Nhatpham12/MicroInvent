@@ -309,9 +309,16 @@ class StocktakeIntegrationTest {
                 item("S-" + serial + "-2").getId(), item("S-" + serial + "-3").getId());
         assertThat(adj).extracting(StockMovement::getQtyAfter).containsExactly(2, 1);
 
+        // Nhật ký thao tác: mỗi bước lập / đếm / gửi duyệt / duyệt 1 dòng audit.log
+        assertThat(jdbc.queryForList("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')) FROM outbox_events
+                WHERE aggregate_type = 'STOCKTAKE' AND aggregate_id = ? AND event_type = 'audit.log' ORDER BY id""",
+                String.class, s.id())).containsExactly("CREATE", "COUNT", "SUBMIT", "APPROVE");
         List<Map<String, Object>> events = jdbc.queryForList("""
                 SELECT event_type, aggregate_type, payload FROM outbox_events
-                WHERE aggregate_type = 'STOCKTAKE' AND aggregate_id = ? ORDER BY id""", s.id());
+                WHERE aggregate_type = 'STOCKTAKE' AND aggregate_id = ?
+                  AND (event_type <> 'audit.log' OR JSON_EXTRACT(payload, '$.action') = 'APPROVE') ORDER BY id""",
+                s.id());
         assertThat(events).extracting(e -> e.get("event_type")).containsExactly("stocktake.completed", "audit.log");
         assertThat(String.valueOf(events.get(0).get("payload"))).contains("\"diffLines\": 1")
                 .contains("\"totalDiffValue\": -400");

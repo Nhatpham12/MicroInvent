@@ -43,14 +43,19 @@ public class WarehouseService {
     private static final Logger log = LoggerFactory.getLogger(WarehouseService.class);
 
     /** Trường được phép dùng trong ?sort= của danh sách kho (totalQty, stockValue là số tính thêm, không sắp xếp được). */
+    private static final String ENTITY = "WAREHOUSE";
+
     static final Set<String> SORTABLE_FIELDS = Set.of("code", "name", "type", "status", "createdAt");
 
     private final WarehouseRepository repository;
     private final ProductWarehouseSettingRepository settings;
+    private final InventoryAudit audit;
 
-    public WarehouseService(WarehouseRepository repository, ProductWarehouseSettingRepository settings) {
+    public WarehouseService(WarehouseRepository repository, ProductWarehouseSettingRepository settings,
+            InventoryAudit audit) {
         this.repository = repository;
         this.settings = settings;
+        this.audit = audit;
     }
 
     /** Vai trò không có all_warehouses (thủ kho, sales) chỉ thấy kho được gán. */
@@ -94,13 +99,17 @@ public class WarehouseService {
         apply(w, req);
         // Chưa có kho mặc định (thường là kho đầu tiên) thì kho mới tự nhận, để hệ thống luôn có kho mặc định.
         w.setDefaultWarehouse(!repository.existsByDefaultWarehouseTrue());
-        return toResponse(repository.save(w), null, null);
+        Warehouse saved = repository.save(w);
+        audit.record("CREATE", ENTITY, saved.getId(), saved.getId(), null, snapshot(saved));
+        return toResponse(saved, null, null);
     }
 
     public WarehouseResponse update(Integer id, WarehouseRequest req) {
         Warehouse w = get(id);
+        Map<String, Object> before = snapshot(w);
         // Mã kho không đổi sau khi tạo (đã in trên chứng từ, dùng trong báo cáo).
         apply(w, req);
+        audit.record("UPDATE", ENTITY, id, id, before, snapshot(w));
         return toResponse(w);
     }
 
@@ -134,10 +143,13 @@ public class WarehouseService {
             }
         }
         UserContext user = UserContextHolder.get();
-        // TODO(audit): gửi audit.log sang report-service khi có audit_logs; tạm thời chỉ ghi log.
         log.info("Đổi trạng thái kho {} (id={}): {} -> {} bởi {} (id={}), lý do: {}", w.getCode(), id,
                 w.getStatus(), status, user.username(), user.userId(), StringUtils.hasText(reason) ? reason : "-");
+        Warehouse.Status old = w.getStatus();
         w.setStatus(status);
+        audit.record("CHANGE_STATUS", ENTITY, id, id, InventoryAudit.snapshot("code", w.getCode(), "status", old),
+                InventoryAudit.snapshot("code", w.getCode(), "status", status,
+                        "reason", StringUtils.hasText(reason) ? reason : null));
         return toResponse(w);
     }
 
@@ -148,7 +160,13 @@ public class WarehouseService {
         if (w.getStatus() != Warehouse.Status.ACTIVE) {
             throw new BusinessException(ErrorCode.CONFLICT, "Chỉ kho đang hoạt động mới được đặt làm mặc định");
         }
+        Warehouse previous = all.stream().filter(Warehouse::isDefaultWarehouse).findFirst().orElse(null);
         all.forEach(x -> x.setDefaultWarehouse(x == w));
+        if (previous != w) {
+            audit.record("SET_DEFAULT", ENTITY, id, id,
+                    previous == null ? null : InventoryAudit.snapshot("defaultWarehouse", previous.getCode()),
+                    InventoryAudit.snapshot("defaultWarehouse", w.getCode()));
+        }
         return toResponse(w);
     }
 
@@ -163,8 +181,10 @@ public class WarehouseService {
 
     public List<MinStockResponse> updateMinStock(Integer warehouseId, MinStockRequest req) {
         checkAccess(warehouseId);
-        get(warehouseId);
+        Warehouse w = get(warehouseId);
+        List<Map<String, Object>> changes = new ArrayList<>();
         for (MinStockRequest.Item item : req.items()) {
+            changes.add(InventoryAudit.snapshot("productId", item.productId(), "minStock", item.minStock()));
             ProductWarehouseSetting.Key key = new ProductWarehouseSetting.Key(item.productId(), warehouseId);
             if (item.minStock() == null) {
                 settings.deleteById(key);
@@ -172,7 +192,17 @@ public class WarehouseService {
                 settings.save(new ProductWarehouseSetting(item.productId(), warehouseId, item.minStock()));
             }
         }
+        // Chỉ ghi giá trị mới (null = bỏ ngưỡng), đủ để biết ai đặt ngưỡng nào lúc nào.
+        audit.record("UPDATE", "MIN_STOCK", warehouseId, warehouseId, null,
+                InventoryAudit.snapshot("warehouse", w.getCode(), "items", changes));
         return listMinStock(warehouseId);
+    }
+
+    private static Map<String, Object> snapshot(Warehouse w) {
+        return InventoryAudit.snapshot("code", w.getCode(), "name", w.getName(), "type", w.getType(),
+                "status", w.getStatus(), "address", w.getAddress(), "province", w.getProvince(),
+                "managerUserId", w.getManagerUserId(), "color", w.getColor(),
+                "defaultWarehouse", w.isDefaultWarehouse());
     }
 
     private Warehouse get(Integer id) {
