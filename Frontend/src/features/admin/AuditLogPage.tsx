@@ -27,6 +27,23 @@ const actionLabels: Record<string, string> = {
   ADMIN_RESET_PASSWORD: 'Admin đặt lại mật khẩu',
   PAYMENT_IN: 'Thu tiền',
   PAYMENT_OUT: 'Chi / hoàn tiền',
+  CHANGE_STATUS: 'Đổi trạng thái',
+  SET_DEFAULT: 'Đặt mặc định',
+  EXTEND: 'Gia hạn',
+  RELEASE: 'Nhả giữ hàng',
+  MARK_DAMAGED: 'Đánh dấu hỏng',
+  SUBMIT: 'Gửi duyệt',
+  APPROVE: 'Duyệt',
+  REJECT: 'Từ chối',
+  SHIP: 'Xuất đi',
+  RECEIVE: 'Nhận hàng',
+  RESOLVE_DISCREPANCY: 'Xử lý sai lệch',
+  COMPLETE: 'Hoàn tất',
+  COUNT: 'Ghi số đếm',
+  SPLIT: 'Tách phiếu',
+  RETURN: 'Trả hàng',
+  IMPORT: 'Nhập Excel',
+  UPLOAD_IMAGE: 'Tải ảnh',
 }
 
 const entityLabels: Record<string, string> = {
@@ -42,6 +59,13 @@ const entityLabels: Record<string, string> = {
   BACKUP: 'Bản backup',
   SYSTEM_SETTING: 'Cấu hình hệ thống',
   PAYMENT: 'Thanh toán',
+  MIN_STOCK: 'Ngưỡng tồn tối thiểu',
+  HOLD: 'Giữ hàng',
+  DAMAGED: 'Hàng hỏng',
+  TRANSFER: 'Phiếu chuyển kho',
+  STOCKTAKE: 'Phiếu kiểm kê',
+  SALES_RETURN: 'Phiếu đổi trả',
+  RENTAL: 'Phiếu thuê / mượn',
 }
 
 function formatTime(value: string) {

@@ -84,14 +84,14 @@ cùng transaction với thao tác, nên thao tác lỗi / rollback thì không c
 | identity-service | `UPDATE` | SYSTEM_SETTING | Đổi cấu hình (chỉ các key thực sự đổi) |
 | sales-service | `PAYMENT_IN`, `PAYMENT_OUT` | PAYMENT | Thu tiền khách / NCC hoàn (IN), trả NCC / hoàn khách (OUT); `warehouseId` = kho của chứng từ |
 
-Còn thiếu (phần của Quân, ghi vào bảng lỗi để làm tiếp): inventory-service (kho, giữ hàng, chuyển kho, kiểm kê),
-procurement-service (phiếu nhập), sales-service phiếu xuất, rental-service chưa phát `audit.log`. Mẫu dùng lại được:
-`IdentityAudit` / `PaymentAudit` (copy, đổi `SERVICE`), cần bảng `outbox_events` + `microinvent.outbox.enabled: true`.
+Phần của Quân (inventory: kho, ngưỡng tồn, giữ hàng, hàng hỏng, chuyển kho, kiểm kê; procurement: phiếu nhập;
+sales: phiếu xuất, đổi trả; rental: thuê / mượn) đã bổ sung ở PR #29, #30 (UAT-01 – Đã sửa), bảng action đầy đủ ở
+`uat-phan-quan-w10.md` mục 1.
 
 ## 4. Mẫu ghi lỗi UAT
 
 | Mã | Mức (Critical / High / Medium / Low) | Màn / API | Bước tái hiện | Thực tế | Mong đợi | Người sửa | Trạng thái |
 |---|---|---|---|---|---|---|---|
-| UAT-01 | Medium | Nhật ký thao tác | Tạo kho, giữ hàng, phiếu nhập / xuất / chuyển | Không có dòng nhật ký | Có dòng CREATE / CONFIRM... | Quân | Mở |
+| UAT-01 | Medium | Nhật ký thao tác | Tạo kho, giữ hàng, phiếu nhập / xuất / chuyển | Không có dòng nhật ký | Có dòng CREATE / CONFIRM... | Quân | **Đã sửa** (PR #29, #30 – xem `uat-phan-quan-w10.md` mục 1) |
 
 Theo T51: sửa hết Critical / High trước bàn giao 25/12; Medium / Low ghi vào "hạn chế" trong báo cáo đồ án nếu không kịp.
