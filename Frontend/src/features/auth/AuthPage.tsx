@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { forgotPassword, resetPassword, verifyOtp } from '../../api/auth'
+import { errorMessage } from '../../api/http'
+import { useAuthStore } from './authStore'
 import './AuthPage.css'
 
 type AuthPageProps = {
@@ -67,6 +70,7 @@ function StepIndicator({ active }: { active: ForgotStep }) {
 
 function AuthPage({ mode }: AuthPageProps) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [step, setStep] = useState<ForgotStep>(1)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -74,14 +78,29 @@ function AuthPage({ mode }: AuthPageProps) {
   const [otp, setOtp] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [resetToken, setResetToken] = useState('')
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState((location.state as { notice?: string } | null)?.notice ?? '')
+  const [busy, setBusy] = useState(false)
+  const login = useAuthStore((state) => state.login)
 
   const forgotMode = mode === 'forgot'
 
   function showError(message: string) {
     setNotice('')
     setError(message)
+  }
+
+  /** Chạy một thao tác gọi BFF: khóa nút trong lúc chờ, lỗi hiển thị dưới form. */
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    try {
+      await action()
+    } catch (caught) {
+      showError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
   }
 
   function handleLogin(event: FormEvent<HTMLFormElement>) {
@@ -94,7 +113,10 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setNotice('Giao diện đăng nhập đã sẵn sàng; kết nối API sẽ được bổ sung sau khi chốt hợp đồng backend.')
+    void run(async () => {
+      await login(username.trim(), password)
+      navigate('/dashboard', { replace: true })
+    })
   }
 
   function handleSendOtp(event: FormEvent<HTMLFormElement>) {
@@ -107,8 +129,11 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setStep(2)
-    setNotice('Mã OTP sẽ được gửi tới email đã đăng ký khi kết nối API.')
+    void run(async () => {
+      await forgotPassword(email.trim())
+      setStep(2)
+      setNotice('Nếu email đã đăng ký, mã OTP đã được gửi. Vui lòng kiểm tra hộp thư.')
+    })
   }
 
   function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
@@ -121,7 +146,10 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setStep(3)
+    void run(async () => {
+      setResetToken(await verifyOtp(email.trim(), otp))
+      setStep(3)
+    })
   }
 
   function handleResetPassword(event: FormEvent<HTMLFormElement>) {
@@ -139,12 +167,19 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    setNotice('Biểu mẫu đã hợp lệ. Tính năng đặt lại mật khẩu sẽ hoạt động khi kết nối API.')
+    void run(async () => {
+      await resetPassword(resetToken, newPassword)
+      navigate('/login', { replace: true, state: { notice: 'Đã đổi mật khẩu. Vui lòng đăng nhập lại.' } })
+    })
   }
 
   function handleResendOtp() {
     setError('')
-    setNotice('Có thể gửi lại mã OTP sau khi kết nối API.')
+    setNotice('')
+    void run(async () => {
+      await forgotPassword(email.trim())
+      setNotice('Đã gửi lại mã OTP.')
+    })
   }
 
   function returnToLogin() {
@@ -202,12 +237,17 @@ function AuthPage({ mode }: AuthPageProps) {
               </div>
 
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
-                Đăng nhập
+              <button className="primary-button" disabled={busy} type="submit">
+                {busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
               </button>
               <p className="auth-helper">
                 Chưa có tài khoản? Liên hệ quản trị viên để được cấp.
               </p>
+              {import.meta.env.DEV && (
+                <p className="auth-helper">
+                  Tài khoản dev: <strong>admin / Admin@123</strong>. Tài khoản khác: thukho / Thukho@123 hoặc banhang / Thukho@123.
+                </p>
+              )}
             </form>
           )}
 
@@ -225,7 +265,7 @@ function AuthPage({ mode }: AuthPageProps) {
               </label>
 
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
+              <button className="primary-button" disabled={busy} type="submit">
                 Gửi mã OTP
               </button>
               <button className="text-button back-link" onClick={returnToLogin} type="button">
@@ -251,13 +291,13 @@ function AuthPage({ mode }: AuthPageProps) {
 
               <div className="resend-row">
                 <span>Gửi lại mã sau 60 giây</span>
-                <button className="text-button" onClick={handleResendOtp} type="button">
+                <button className="text-button" disabled={busy} onClick={handleResendOtp} type="button">
                   Gửi lại mã
                 </button>
               </div>
 
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
+              <button className="primary-button" disabled={busy} type="submit">
                 Xác nhận
               </button>
               <button
@@ -299,10 +339,10 @@ function AuthPage({ mode }: AuthPageProps) {
               </label>
 
               <p className="password-hint">
-                Mật khẩu cần đạt quy tắc theo SRS (độ dài, ký tự).
+                Mật khẩu 8–100 ký tự, gồm cả chữ và số.
               </p>
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
+              <button className="primary-button" disabled={busy} type="submit">
                 Đổi mật khẩu
               </button>
             </form>

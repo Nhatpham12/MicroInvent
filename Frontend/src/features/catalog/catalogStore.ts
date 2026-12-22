@@ -1,6 +1,8 @@
+// Kho dữ liệu mẫu danh mục (zustand) cho màn Báo cáo / Bảo hành còn chạy mock.
 import { create } from 'zustand'
-import { newCatalogRows } from './catalogData'
-import type { CatalogKind, CatalogRow } from './catalogData'
+import { newCatalogRows } from './catalogSeed'
+import type { CatalogKind } from './catalogData'
+import type { CatalogSeedRow as CatalogRow } from './catalogSeed'
 
 type CatalogStore = {
   rowsByKind: Record<CatalogKind, CatalogRow[]>

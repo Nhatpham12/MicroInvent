@@ -1,8 +1,8 @@
 // API màn admin phụ (T49): nhật ký thao tác (#73) + backup (#71–72) – hợp đồng ở Docs/api/export-backup-audit.md.
-// Mặc định dùng dữ liệu mẫu (như các màn khác). Chạy với VITE_API_MODE=api để gọi backend thật qua `/api/v1`
-// (vite dev proxy hoặc Caddy khi deploy); token đọc từ localStorage "microinvent.accessToken" cho tới khi có màn
-// đăng nhập thật.
+// Mặc định dùng dữ liệu mẫu (như các màn khác). Chạy với VITE_API_MODE=api để gọi backend thật qua BFF (`/api`,
+// vite dev proxy hoặc Caddy khi deploy); phiên đăng nhập là cookie HttpOnly do BFF quản lý.
 import { mockAuditLogs, mockBackups } from './adminMock'
+import { ApiError as HttpApiError, request as http } from '../../api/http'
 
 export type AuditLog = {
   id: number
@@ -67,27 +67,16 @@ export class ApiError extends Error {
 }
 
 export const useRealApi = import.meta.env.VITE_API_MODE === 'api'
-const base = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('microinvent.accessToken')
-  const res = await fetch(base + path, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-  })
-  const body = await res.json().catch(() => null)
-  if (!res.ok || body?.success === false) {
-    const fallback: Record<number, string> = {
-      401: 'Phiên đăng nhập hết hạn, vui lòng đăng nhập lại',
-      403: 'Bạn không có quyền thực hiện thao tác này',
-    }
-    throw new ApiError(res.status, body?.error?.message ?? fallback[res.status] ?? `Lỗi ${res.status}`)
+// Gọi BFF (`/api`, cookie phiên HttpOnly); BFF gắn token và chuyển sang report-service.
+async function request<T>(path: string, init?: { method?: 'GET' | 'POST' }): Promise<T> {
+  try {
+    const { data } = await http<T>({ method: init?.method ?? 'GET', url: path })
+    return data
+  } catch (error) {
+    if (error instanceof HttpApiError) throw new ApiError(error.status, error.message)
+    throw error
   }
-  return body?.data as T
 }
 
 function query(params: Record<string, string | number | undefined>) {

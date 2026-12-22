@@ -6,7 +6,7 @@
 #
 # Khác bản dev:
 #  - Chỉ mở cổng 80/443 (Caddy: tự xin chứng chỉ HTTPS Let's Encrypt cho DOMAIN, phục vụ FE build sẵn,
-#    proxy /api, /ws, /swagger-ui về api-gateway). MySQL, RabbitMQ, Redis, Eureka, service không ra Internet.
+#    proxy /api/* về BFF, /api/v1, /ws, /swagger-ui về api-gateway). MySQL, RabbitMQ, Redis, Eureka, service không ra Internet.
 #  - Không chạy profile dev: bắt buộc JWT_SECRET, INTERNAL_API_KEY, CATALOG_ENCRYPTION_KEY; admin đầu tiên tạo từ
 #    BOOTSTRAP_ADMIN_PASSWORD. restart: unless-stopped, giới hạn heap JVM để 11 JVM vừa VPS 8 GB.
 #  - Cần Docker Compose >= 2.24 (cú pháp !reset).
@@ -65,13 +65,24 @@ services:
   notification-service: *java
   file-service: *java
 
+  # BFF của frontend: không mở cổng ra ngoài, Caddy chuyển /api/* (trừ /api/v1) vào đây. Cookie phiên có cờ Secure.
+  # Phiên lưu trong RAM: khởi động lại bff thì người dùng phải đăng nhập lại.
+  bff:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      ALLOWED_ORIGINS: ${CORS_ORIGINS:?Đặt CORS_ORIGINS=https://DOMAIN trong .env}
+      COOKIE_SECURE: "true"
+      LOG_LEVEL: ${BFF_LOG_LEVEL:-info}
+      TZ: Asia/Ho_Chi_Minh
+
   # Cổng vào duy nhất: FE (React build) + reverse proxy + HTTPS tự động.
   web:
     build:
       context: ../Frontend
       args:
-        # Đặt VITE_API_MODE=api trong .env khi FE (màn đăng nhập) đã gọi API thật; mặc định FE dùng dữ liệu mẫu.
-        VITE_API_MODE: ${VITE_API_MODE:-mock}
+        # Đăng nhập và danh mục luôn gọi API thật qua BFF. VITE_API_MODE=api: màn Nhật ký / Sao lưu cũng gọi backend thật.
+        VITE_API_MODE: ${VITE_API_MODE:-api}
     image: microinvent/web
     restart: unless-stopped
     environment:
@@ -87,6 +98,7 @@ services:
       - caddy-config:/config
     depends_on:
       - api-gateway
+      - bff
       - mailpit
 
   # Nạp dữ liệu demo 3 kho qua API (chỉ chạy khi gọi --profile seed). Chạy lại an toàn.
