@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serializeCatalogRows } from './catalogData'
+import { refreshSelectedCatalogRows, serializeCatalogRows } from './catalogData'
 import type { CatalogConfig, CatalogRow } from './catalogData'
 
 describe('serializeCatalogRows', () => {
@@ -26,5 +26,28 @@ describe('serializeCatalogRows', () => {
     expect(serializeCatalogRows(columns, rows, (_key, value) => String(value))).toBe(
       '\uFEFF"Tên","Mã"\r\n"\'=HYPERLINK(""https://example.com"")","SP-1"',
     )
+  })
+})
+
+describe('refreshSelectedCatalogRows', () => {
+  it('replaces selected snapshots with refreshed rows while preserving selections from other pages', () => {
+    const selectedRow: CatalogRow = { id: 1, code: 'SP-1', name: 'Cũ' }
+    const otherPageRow: CatalogRow = { id: 2, code: 'SP-2', name: 'Trang khác' }
+    const refreshedRow: CatalogRow = { id: 1, code: 'SP-1', name: 'Mới', stockAvailable: 4 }
+
+    const refreshed = refreshSelectedCatalogRows(
+      [selectedRow, otherPageRow],
+      [refreshedRow],
+    )
+
+    expect(refreshed).toEqual([refreshedRow, otherPageRow])
+    expect(refreshed[0]).toBe(refreshedRow)
+    expect(refreshed[1]).toBe(otherPageRow)
+  })
+
+  it('keeps the existing selection array when no selected row was refreshed', () => {
+    const selectedRows: CatalogRow[] = [{ id: 1, code: 'SP-1', name: 'Sản phẩm' }]
+
+    expect(refreshSelectedCatalogRows(selectedRows, [])).toBe(selectedRows)
   })
 })

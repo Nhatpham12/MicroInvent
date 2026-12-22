@@ -5,7 +5,11 @@ import { deleteRow, fetchGroups, getRow, listRows, saveRow } from '../../api/cat
 import type { GroupOption, PageData } from '../../api/catalog'
 import { errorMessage } from '../../api/http'
 import { AppShell } from '../../components/AppShell'
-import { catalogConfigs, serializeCatalogRows } from './catalogData'
+import {
+  catalogConfigs,
+  refreshSelectedCatalogRows,
+  serializeCatalogRows,
+} from './catalogData'
 import type { CatalogConfig, CatalogField, CatalogKind, CatalogRow, Option } from './catalogData'
 import './CatalogPage.css'
 
@@ -91,7 +95,11 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
     if (config.tabParam && activeTab !== 'all') params[config.tabParam] = activeTab
 
     listRows(kind, params)
-      .then((loaded) => !cancelled && setResult({ key: requestKey, page: loaded.page, truncated: loaded.truncated }))
+      .then((loaded) => {
+        if (cancelled) return
+        setSelectedRows((current) => refreshSelectedCatalogRows(current, loaded.page.content))
+        setResult({ key: requestKey, page: loaded.page, truncated: loaded.truncated })
+      })
       .catch((error) => !cancelled && setResult({ key: requestKey, error: errorMessage(error) }))
     return () => {
       cancelled = true
@@ -248,7 +256,7 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
     document.body.append(link)
     link.click()
     link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     showToast(`Đã xuất ${selectedRows.length} bản ghi đã chọn.`)
   }
 
@@ -331,7 +339,7 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
           </div>
 
           {selectedIds.length > 0 && (
-            <div className="selection-bar" role="status">
+            <div className="selection-bar selection-actions" role="status">
               Đã chọn {selectedIds.length} bản ghi
               <button
                 className="catalog-primary-button selection-export-button"

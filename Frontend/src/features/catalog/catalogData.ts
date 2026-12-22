@@ -59,6 +59,22 @@ export function serializeCatalogRows(
   return `\uFEFF${csvRows.map((row) => row.map(escapeCsvValue).join(',')).join('\r\n')}`
 }
 
+export function refreshSelectedCatalogRows(
+  selectedRows: CatalogRow[],
+  refreshedRows: CatalogRow[],
+) {
+  const rowsById = new Map(refreshedRows.map((row) => [row.id, row]))
+  let changed = false
+  const nextRows = selectedRows.map((row) => {
+    const refreshedRow = rowsById.get(row.id)
+    if (!refreshedRow || refreshedRow === row) return row
+    changed = true
+    return refreshedRow
+  })
+
+  return changed ? nextRows : selectedRows
+}
+
 const sortOptions: Option[] = [
   { value: 'name,asc', label: 'Tên A-Z' },
   { value: 'name,desc', label: 'Tên Z-A' },

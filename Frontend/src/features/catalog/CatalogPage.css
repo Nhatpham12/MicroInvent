@@ -197,15 +197,20 @@
 
 .selection-bar {
   display: flex;
-  min-height: 56px;
+  min-height: 42px;
   align-items: center;
   gap: 12px;
-  flex-wrap: wrap;
   border-bottom: 1px solid #d6e8e9;
-  padding: 6px 20px;
+  padding: 0 20px;
   color: #08636b;
   background: #f0f8f8;
   font-size: 13px;
+}
+
+.selection-actions {
+  min-height: 56px;
+  flex-wrap: wrap;
+  padding: 6px 20px;
 }
 
 .selection-export-button {
@@ -214,7 +219,7 @@
   padding: 0 12px;
 }
 
-.selection-bar .text-action {
+.selection-actions .text-action {
   min-height: 44px;
   padding: 0 6px;
 }
