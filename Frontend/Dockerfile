@@ -5,9 +5,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-# "api" = gọi backend thật; mặc định "mock" vì hiện chỉ 2 màn admin (Nhật ký, Backup) gọi API, màn đăng nhập /
-# danh mục còn dùng dữ liệu mẫu. Bật khi màn đăng nhập đã gọi API: docker compose build --build-arg VITE_API_MODE=api web
-ARG VITE_API_MODE=mock
+# Đăng nhập và danh mục luôn gọi API thật qua BFF. "api" (mặc định) = màn Nhật ký / Backup cũng gọi backend thật;
+# "mock" = 2 màn này dùng dữ liệu mẫu (vd khi chưa có report-service).
+ARG VITE_API_MODE=api
 ENV VITE_API_MODE=$VITE_API_MODE
 RUN npm run build
 

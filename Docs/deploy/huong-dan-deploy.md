@@ -44,7 +44,7 @@ Các biến quan trọng:
 | `DOMAIN`, `ACME_EMAIL` | Tên miền + email nhận thông báo chứng chỉ |
 | `BOOTSTRAP_ADMIN_USERNAME/EMAIL/PASSWORD` | identity-service tạo ADMIN này khi tenant **chưa có ADMIN nào** (đã có thì bỏ qua, không đổi mật khẩu) |
 | `DEMO_PASSWORD` | Mật khẩu chung các tài khoản demo do script seed tạo. Bắt buộc, `init` sinh ngẫu nhiên; repo public nên **không** dùng mật khẩu ghi trong repo. Muốn mật khẩu dễ nhớ cho buổi demo thì tự đặt trong `.env` trên VPS |
-| `VITE_API_MODE` | `mock` (mặc định) hoặc `api` – chế độ FE khi build image `web`, xem mục 3 |
+| `VITE_API_MODE` | `api` (mặc định) hoặc `mock` – màn Nhật ký / Sao lưu gọi backend thật hay dùng dữ liệu mẫu, xem mục 3 |
 | `MAILPIT_UI_AUTH` | `user:matkhau` đăng nhập https://DOMAIN/mailpit/ để xem email OTP quên mật khẩu |
 | `JAVA_OPTS` | Heap mỗi JVM (mặc định `-Xmx320m`, 11 JVM ≈ 5 GB) |
 
@@ -65,11 +65,11 @@ và tài khoản `admin / Admin@123`.
 (`COMPOSE_PARALLEL_LIMIT=2`): build song song cả 13 image làm máy 8 GB hết RAM. Gõ lệnh compose bằng tay thì thêm
 `-p microinvent-prod` và build từng phần.
 
-> **Giới hạn hiện tại của giao diện demo.** FE trong image `web` build với `VITE_API_MODE=mock`: ngoài 2 màn admin
-> (Nhật ký, Sao lưu), các màn (kể cả đăng nhập, danh mục) còn dùng dữ liệu mẫu, nên **đăng nhập bằng tài khoản seed trên
-> giao diện chưa có tác dụng**. Dữ liệu seed hiện xem / thao tác qua Swagger (`/swagger-ui.html`, nút Authorize với token
-> từ `POST /api/v1/auth/login`). Khi màn đăng nhập đã gọi API thật: đặt `VITE_API_MODE=api` trong `.env` rồi
-> `./deploy/deploy.sh up` để build lại `web`.
+> **Giới hạn hiện tại của giao diện demo.** Đăng nhập, quên mật khẩu, danh mục (sản phẩm, nhóm, NCC, khách hàng),
+> Nhật ký và Sao lưu gọi API thật qua BFF, nên đăng nhập bằng tài khoản seed trên giao diện được. Các màn nghiệp vụ còn
+> lại (phiếu nhập / xuất, giữ hàng, chuyển kho, thuê, đổi trả, kiểm kê, thanh toán, báo cáo, thông báo) vẫn dùng dữ liệu
+> mẫu trong trình duyệt; dữ liệu seed của các phần này xem / thao tác qua Swagger (`/swagger-ui.html`, nút Authorize với
+> token từ `POST /api/v1/auth/login`). Phiên đăng nhập lưu trong RAM của BFF: restart `bff` thì phải đăng nhập lại.
 >
 > Swagger UI và `/api-docs/*` **cố ý mở công khai** trên trang demo để hội đồng / nhóm xem API (không lộ dữ liệu: mọi API
 > nghiệp vụ vẫn cần token). Triển khai thật thì chặn 2 đường này trong `deploy/Caddyfile`.

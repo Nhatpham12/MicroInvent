@@ -82,7 +82,7 @@ services:
       context: ../Frontend
       args:
         # Đăng nhập và danh mục luôn gọi API thật qua BFF. VITE_API_MODE=api: màn Nhật ký / Sao lưu cũng gọi backend thật.
-        VITE_API_MODE: ${VITE_API_MODE:-mock}
+        VITE_API_MODE: ${VITE_API_MODE:-api}
     image: microinvent/web
     restart: unless-stopped
     environment:
