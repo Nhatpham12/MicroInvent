@@ -197,14 +197,26 @@
 
 .selection-bar {
   display: flex;
-  min-height: 42px;
+  min-height: 56px;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
   border-bottom: 1px solid #d6e8e9;
-  padding: 0 20px;
+  padding: 6px 20px;
   color: #08636b;
   background: #f0f8f8;
   font-size: 13px;
+}
+
+.selection-export-button {
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 12px;
+}
+
+.selection-bar .text-action {
+  min-height: 44px;
+  padding: 0 6px;
 }
 
 .catalog-table-scroll {
