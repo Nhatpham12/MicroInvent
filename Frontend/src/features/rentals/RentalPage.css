@@ -1,0 +1,778 @@
+.rental-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px 32px 40px;
+  color: #172033;
+}
+
+.rental-title-row,
+.rental-row-actions,
+.rental-modal-header,
+.rental-lines-heading,
+.rental-modal-actions,
+.rental-return-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.rental-title-row h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+.rental-breadcrumb,
+.rental-detail-kicker {
+  margin: 0 0 6px;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.rental-button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 0 15px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rental-button-primary {
+  color: #fff;
+  background: #315ed2;
+}
+
+.rental-button-primary:hover {
+  background: #254db6;
+}
+
+.rental-button-secondary {
+  color: #344054;
+  border-color: #d7dce5;
+  background: #fff;
+}
+
+.rental-button-secondary:hover {
+  background: #f7f8fa;
+}
+
+.rental-button-danger {
+  color: #b42318;
+  border-color: #fecdca;
+  background: #fff;
+}
+
+.rental-filter-card,
+.rental-card,
+.rental-return-form {
+  min-width: 0;
+  border: 1px solid #e3e7ee;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 3%);
+}
+
+.rental-filter-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+}
+
+.rental-search {
+  display: flex;
+  min-width: 220px;
+  height: 40px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #d7dce5;
+  border-radius: 7px;
+  padding: 0 11px;
+  color: #778196;
+}
+
+.rental-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: #172033;
+  font: inherit;
+  font-size: 14px;
+}
+
+.rental-filter-card select,
+.rental-form select,
+.rental-form input,
+.rental-form textarea,
+.rental-return-form select,
+.rental-return-form input,
+.rental-return-form textarea {
+  min-width: 0;
+  border: 1px solid #d7dce5;
+  border-radius: 6px;
+  padding: 0 10px;
+  color: #344054;
+  background: #fff;
+  font: inherit;
+  font-size: 14px;
+}
+
+.rental-filter-card select,
+.rental-form select,
+.rental-form input,
+.rental-return-form select,
+.rental-return-form input {
+  height: 40px;
+}
+
+.rental-filter-card select {
+  min-width: 160px;
+}
+
+.rental-card {
+  overflow: hidden;
+}
+
+.rental-tabs {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  border-bottom: 1px solid #e8ebf0;
+  padding: 0 20px;
+}
+
+.rental-tabs button {
+  position: relative;
+  min-height: 48px;
+  border: 0;
+  padding: 0 2px;
+  color: #687386;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rental-tabs button.is-active {
+  color: #315ed2;
+  font-weight: 600;
+}
+
+.rental-tabs button.is-active::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: #315ed2;
+  content: '';
+}
+
+.rental-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.rental-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rental-table th,
+.rental-table td {
+  border-bottom: 1px solid #edf0f4;
+  padding: 12px 14px;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.rental-table th {
+  color: #687386;
+  background: #fafbfc;
+  font-weight: 600;
+}
+
+.rental-table td {
+  color: #344054;
+}
+
+.rental-table td strong,
+.rental-table td small {
+  display: block;
+}
+
+.rental-table td strong {
+  font-weight: 600;
+}
+
+.rental-table td small {
+  margin-top: 3px;
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.rental-code-link,
+.rental-text-button {
+  border: 0;
+  padding: 0;
+  color: #315ed2;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rental-row-actions {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.rental-return-button {
+  color: #067647;
+}
+
+.rental-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-active {
+  color: #175cd3;
+  background: #eff8ff;
+}
+
+.status-partial-returned {
+  color: #b54708;
+  background: #fffaeb;
+}
+
+.status-returned {
+  color: #067647;
+  background: #ecfdf3;
+}
+
+.status-overdue {
+  color: #b42318;
+  background: #fef3f2;
+}
+
+.status-cancelled {
+  color: #667085;
+  background: #f2f4f7;
+}
+
+.rental-date-overdue {
+  color: #b42318 !important;
+}
+
+.rental-date-soon {
+  color: #b54708 !important;
+}
+
+.rental-no-results {
+  height: 100px;
+  color: #7a8497 !important;
+  text-align: center;
+}
+
+.rental-footer {
+  display: flex;
+  min-height: 54px;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #edf0f4;
+  padding: 0 18px;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.rental-mock-note {
+  color: #946200;
+}
+
+.rental-feedback {
+  position: fixed;
+  z-index: 25;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  max-width: min(440px, calc(100vw - 32px));
+  align-items: center;
+  gap: 16px;
+  border: 1px solid #b7ebc6;
+  border-radius: 8px;
+  padding: 12px 14px;
+  color: #067647;
+  background: #f0fdf4;
+  box-shadow: 0 8px 24px rgb(16 24 40 / 12%);
+  font-size: 14px;
+}
+
+.rental-feedback button,
+.rental-close-button {
+  border: 0;
+  color: #667085;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rental-feedback button {
+  font-size: 20px;
+}
+
+.rental-modal-backdrop {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  overflow-y: auto;
+  place-items: center;
+  padding: 24px;
+  background: rgb(16 24 40 / 48%);
+}
+
+.rental-modal {
+  width: min(100%, 840px);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgb(16 24 40 / 24%);
+}
+
+.rental-detail-modal {
+  width: min(100%, 900px);
+}
+
+.rental-modal-header {
+  align-items: flex-start;
+  border-bottom: 1px solid #edf0f4;
+  padding: 22px 24px 18px;
+}
+
+.rental-modal-header h2 {
+  margin: 0 0 8px;
+  color: #202b3c;
+  font-size: 19px;
+}
+
+.rental-modal-header p:not(.rental-detail-kicker) {
+  margin: 0;
+  color: #7a8497;
+  font-size: 13px;
+}
+
+.rental-close-button {
+  padding: 0 2px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.rental-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 24px 24px;
+}
+
+.rental-form label,
+.rental-return-form label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.rental-form label > span b,
+.rental-return-form label > span b {
+  color: #d92d20;
+}
+
+.rental-form label > input,
+.rental-form label > select,
+.rental-form label > textarea,
+.rental-return-form label > input,
+.rental-return-form label > select,
+.rental-return-form label > textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.rental-form textarea,
+.rental-return-form textarea {
+  height: auto;
+  min-height: 66px;
+  padding: 9px 10px;
+  resize: vertical;
+}
+
+.rental-form label small {
+  color: #7a8497;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.rental-form-full {
+  grid-column: 1 / -1;
+}
+
+.rental-lines {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rental-lines-heading {
+  align-items: flex-start;
+}
+
+.rental-lines-heading h3,
+.rental-detail-lines h3,
+.rental-return-form h3,
+.rental-return-history h3 {
+  margin: 0;
+  color: #344054;
+  font-size: 15px;
+}
+
+.rental-lines-heading p {
+  margin: 4px 0 0;
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.rental-line-editor {
+  display: grid;
+  grid-template-columns: minmax(190px, 1fr) 100px minmax(150px, 0.8fr) minmax(210px, 1fr) 28px;
+  align-items: end;
+  gap: 12px;
+  border: 1px solid #edf0f4;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.rental-remove-line {
+  width: 28px;
+  height: 40px;
+  border: 0;
+  color: #b42318;
+  background: transparent;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.rental-form-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.rental-modal-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  border-top: 1px solid #edf0f4;
+  margin-top: 2px;
+  padding-top: 16px;
+}
+
+.rental-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 20px 24px 24px;
+}
+
+.rental-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.rental-summary-grid div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rental-summary-grid span {
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.rental-summary-grid strong {
+  overflow-wrap: anywhere;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rental-summary-full {
+  grid-column: 1 / -1;
+}
+
+.rental-detail-lines,
+.rental-return-history {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rental-detail-table td:first-child {
+  min-width: 160px;
+  white-space: normal;
+}
+
+.rental-return-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  border: 1px solid #edf0f4;
+  border-radius: 7px;
+  padding: 10px 12px;
+  color: #475467;
+  font-size: 13px;
+}
+
+.rental-return-history-row strong {
+  color: #315ed2;
+}
+
+.rental-return-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  box-shadow: none;
+}
+
+.rental-return-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.rental-return-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rental-return-line {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 90px 140px minmax(180px, 1fr);
+  align-items: end;
+  gap: 12px;
+  border: 1px solid #edf0f4;
+  border-radius: 7px;
+  padding: 11px;
+}
+
+.rental-return-product strong,
+.rental-return-product small {
+  display: block;
+}
+
+.rental-return-product strong {
+  color: #344054;
+  font-size: 13px;
+}
+
+.rental-return-product small {
+  margin-top: 4px;
+  color: #7a8497;
+  font-size: 12px;
+}
+
+.rental-policy-note {
+  margin: 0;
+  border-radius: 6px;
+  padding: 9px 11px;
+  color: #946200;
+  background: #fffaeb;
+  font-size: 12px;
+}
+
+.rental-return-note {
+  max-width: none;
+}
+
+.rental-return-actions {
+  justify-content: flex-end;
+  border-top: 1px solid #edf0f4;
+  padding-top: 14px;
+}
+
+.rental-detail-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-top: 1px solid #edf0f4;
+  padding-top: 16px;
+}
+
+@media (max-width: 1100px) {
+  .rental-page {
+    padding: 24px 20px 32px;
+  }
+
+  .rental-filter-card {
+    flex-wrap: wrap;
+  }
+
+  .rental-search {
+    flex-basis: 100%;
+  }
+
+  .rental-line-editor {
+    grid-template-columns: minmax(180px, 1fr) 100px minmax(150px, 0.8fr) 28px;
+  }
+
+  .rental-line-serial {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 700px) {
+  .rental-page {
+    gap: 16px;
+    padding: 18px 14px 28px;
+  }
+
+  .rental-title-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rental-title-row h1 {
+    font-size: 22px;
+  }
+
+  .rental-filter-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .rental-filter-card select,
+  .rental-filter-card .rental-button {
+    width: 100%;
+  }
+
+  .rental-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 10px 14px;
+  }
+
+  .rental-modal-backdrop {
+    align-items: start;
+    padding: 12px;
+  }
+
+  .rental-form {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 18px;
+  }
+
+  .rental-modal-header {
+    padding: 18px;
+  }
+
+  .rental-form-full,
+  .rental-form-error,
+  .rental-modal-actions {
+    grid-column: auto;
+  }
+
+  .rental-line-editor {
+    grid-template-columns: minmax(0, 1fr) 40px;
+  }
+
+  .rental-line-editor > label {
+    grid-column: 1 / -1;
+  }
+
+  .rental-line-editor > .rental-product-label {
+    grid-column: 1;
+  }
+
+  .rental-line-editor > .rental-remove-line {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .rental-line-serial {
+    grid-column: 1 / -1 !important;
+  }
+
+  .rental-modal-actions,
+  .rental-return-actions {
+    justify-content: stretch;
+  }
+
+  .rental-modal-actions .rental-button,
+  .rental-return-actions .rental-button {
+    flex: 1;
+  }
+
+  .rental-detail-content {
+    padding: 18px;
+  }
+
+  .rental-summary-grid,
+  .rental-return-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rental-summary-full {
+    grid-column: 1 / -1;
+  }
+
+  .rental-return-line {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 0.6fr);
+  }
+
+  .rental-return-product,
+  .rental-return-serials {
+    grid-column: 1 / -1;
+  }
+
+  .rental-detail-actions {
+    justify-content: stretch;
+  }
+
+  .rental-detail-actions .rental-button {
+    flex: 1;
+  }
+}
