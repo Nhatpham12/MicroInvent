@@ -1,8 +1,7 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import type { ReactNode } from 'react'
-import { mockSessionUser } from '../features/auth/mockSession'
 import { hasMockRole } from '../features/auth/mockAuth'
-import { logout } from '../services/authApi'
+import { useAuthStore } from '../features/auth/authStore'
 import { useNotificationStore } from '../features/notifications/notificationStore'
 import './AppShell.css'
 
@@ -34,8 +33,17 @@ type AppShellProps = {
   children: ReactNode
 }
 
+function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  return (words.length > 1 ? words[0]![0]! + words[words.length - 1]![0]! : (words[0] ?? '?').slice(0, 2)).toLocaleUpperCase('vi')
+}
+
 export function AppShell({ activePath, children }: AppShellProps) {
   const navigate = useNavigate()
+  const user = useAuthStore((state) => state.user)
+  const logout = useAuthStore((state) => state.logout)
+  const displayName = user?.fullName || user?.username || ''
+  const warehouse = user?.defaultWarehouse?.code ?? (user?.allWarehouses ? 'Tất cả kho' : 'Chưa chọn')
   const unreadCount = useNotificationStore((state) =>
     state.notifications.filter((notification) => !notification.read).length,
   )
@@ -65,8 +73,8 @@ export function AppShell({ activePath, children }: AppShellProps) {
           </NavLink>
           <span className="header-divider" />
           <button className="profile-button" type="button">
-            <span className="profile-avatar">NA</span>
-            <span className="profile-name">{mockSessionUser.displayName}</span>
+            <span className="profile-avatar" aria-hidden="true">{initials(displayName)}</span>
+            <span className="profile-name">{displayName}</span>
             <span className="profile-chevron">⌄</span>
           </button>
           <button className="logout-button" onClick={async () => {
@@ -107,7 +115,7 @@ export function AppShell({ activePath, children }: AppShellProps) {
         </nav>
         <div className="sidebar-footer">
           <span className="sidebar-footer-dot" />
-          <span>Kho mặc định: HN01</span>
+          <span>Kho mặc định: {warehouse}</span>
         </div>
       </aside>
 

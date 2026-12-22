@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
-import { hasMockRole, isMockAuthenticated } from './features/auth/mockAuth'
+import { hasMockRole } from './features/auth/mockAuth'
+import { useAuthStore } from './features/auth/authStore'
 
 const CatalogPage = lazy(() => import('./features/catalog/CatalogPage'))
 const AuthPage = lazy(() => import('./features/auth/AuthPage'))
@@ -23,11 +24,25 @@ const SystemSettingsPage = lazy(() => import('./features/settings/SystemSettings
 const AuditLogPage = lazy(() => import('./features/admin/AuditLogPage'))
 const BackupPage = lazy(() => import('./features/admin/BackupPage'))
 
+/** Trạng thái phiên lấy từ BFF (cookie HttpOnly); lần đầu mở app thì hỏi BFF một lần. */
+function useSessionStatus() {
+  const status = useAuthStore((state) => state.status)
+  const bootstrap = useAuthStore((state) => state.bootstrap)
+  useEffect(() => {
+    if (status === 'loading') void bootstrap()
+  }, [status, bootstrap])
+  return status
+}
+
+function SessionLoading() {
+  return <p className="session-loading" role="status">Đang kiểm tra phiên đăng nhập…</p>
+}
+
 function RouteAccess({ children, roles }: { children: ReactNode; roles?: readonly string[] }) {
   const location = useLocation()
-  if (!isMockAuthenticated()) {
-    return <Navigate replace state={{ from: location }} to="/login" />
-  }
+  const status = useSessionStatus()
+  if (status === 'loading') return <SessionLoading />
+  if (status === 'anon') return <Navigate replace state={{ from: location }} to="/login" />
   if (roles && !hasMockRole(roles)) return <Navigate replace to="/dashboard" />
   return children
 }
@@ -37,11 +52,14 @@ function protectedRoute(element: ReactNode, roles?: readonly string[]) {
 }
 
 function GuestOnly({ children }: { children: ReactNode }) {
-  return isMockAuthenticated() ? <Navigate replace to="/dashboard" /> : children
+  const status = useSessionStatus()
+  return status === 'authed' ? <Navigate replace to="/dashboard" /> : children
 }
 
 function UnknownRoute() {
-  return <Navigate replace to={isMockAuthenticated() ? '/dashboard' : '/login'} />
+  const status = useSessionStatus()
+  if (status === 'loading') return <SessionLoading />
+  return <Navigate replace to={status === 'authed' ? '/dashboard' : '/login'} />
 }
 
 const router = createBrowserRouter([

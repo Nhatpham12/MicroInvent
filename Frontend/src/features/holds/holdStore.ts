@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
-import { catalogConfigs } from '../catalog/catalogData'
+import { catalogSeed } from '../catalog/catalogSeed'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
 import { getAvailableStock, registerStockAvailabilitySources } from '../inventory/stockAvailability'
@@ -35,8 +35,8 @@ export type CreateHoldInput = {
   expiresAt: string | null
 }
 
-const products = catalogConfigs.products.seed
-const customers = catalogConfigs.customers.seed
+const products = catalogSeed.products
+const customers = catalogSeed.customers
 
 function localDateTime(date: Date) {
   const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)

@@ -7,7 +7,7 @@ realtime, báo cáo – dashboard, xuất Excel / PDF, backup và nhật ký tha
 | | |
 |---|---|
 | Backend | Java 21, Spring Boot 3.5, Spring Cloud (Eureka, Gateway, OpenFeign), JPA + Flyway, RabbitMQ, Redis, MySQL 8 |
-| Frontend | React + TypeScript + Vite |
+| Frontend | React + TypeScript + Vite, BFF Node.js (Fastify) giữ phiên đăng nhập |
 | Triển khai | Docker Compose, Caddy (HTTPS tự động) |
 | Nhóm | Nhật (backend 1: gateway, identity, catalog, report, thanh toán, deploy), Quân (backend 2: kho, nhập / xuất, chuyển kho, thuê, kiểm kê), Nghĩa (Figma + frontend) |
 
@@ -19,6 +19,7 @@ Sơ đồ kiến trúc: [Docs/diagrams/01-kien-truc-he-thong.png](Docs/diagrams/
 ```
 MicroInvent/
 ├── Backend/    Maven multi-module: libs/ (common-lib, tenant-starter), platform/ (discovery, gateway), services/ (10 service)
+├── Bff/        Backend-for-Frontend (Node.js + Fastify): phiên đăng nhập bằng cookie HttpOnly, gọi gateway thay FE
 ├── Frontend/   React Vite
 └── Docs/       kế hoạch, thiết kế, database, sơ đồ, OpenAPI, tài liệu API, deploy, UAT
 ```
@@ -37,6 +38,15 @@ MicroInvent/
 | notification-service | 8088 | Thông báo realtime (WebSocket STOMP) + email |
 | file-service / tenant-service | 8089 / 8090 | File đính kèm / quản lý tenant |
 
+Luồng gọi API từ trình duyệt:
+
+```
+Frontend (React/Vite :5173) ─/api─▶ Bff (Node :3000) ─/api/v1─▶ api-gateway (:8080) ─▶ các service
+```
+
+FE không cầm token: BFF giữ access / refresh token ở server, trả cho trình duyệt cookie `mi_sid` (HttpOnly,
+SameSite=Strict), tự refresh khi hết hạn, lọc tham số và chuẩn hóa lỗi. Xem [Bff/README.md](Bff/README.md).
+
 Chi tiết module, cơ chế đa tenant, phân quyền, thư viện dùng chung: [Backend/README.md](Backend/README.md).
 
 ## Chạy trên máy (Windows cmd)
@@ -52,7 +62,16 @@ docker compose up -d --build
 Lần đầu build mất vài phút. Khi xong: gateway `http://localhost:8080`, Swagger gộp
 `http://localhost:8080/swagger-ui.html`, Eureka `http://localhost:8761`, hộp thư OTP (Mailpit) `http://localhost:8025`.
 
-Frontend:
+BFF (cửa sổ cmd thứ hai):
+
+```bat
+cd D:\MicroInvent\Bff
+copy .env.example .env
+npm ci
+npm run dev
+```
+
+Frontend (cửa sổ thứ ba, Vite chuyển `/api` sang BFF ở `localhost:3000`):
 
 ```bat
 cd D:\MicroInvent\Frontend
@@ -60,7 +79,8 @@ npm ci
 npm run dev
 ```
 
-Mở `http://localhost:5173`. Màn nào chưa nối API thì dùng dữ liệu mẫu; nối backend thật: tạo `Frontend\.env.local`
+Mở `http://localhost:5173`. Đăng nhập, danh mục sản phẩm / nhóm / NCC / khách hàng gọi API thật qua BFF; màn nào chưa
+nối API thì dùng dữ liệu mẫu; nối backend thật: tạo `Frontend\.env.local`
 với `VITE_API_MODE=api` (xem [Frontend/README.md](Frontend/README.md)).
 
 Tài khoản (profile `dev`): `admin / Admin@123`, `thukho / Thukho@123`, `banhang / Thukho@123`. Muốn có dữ liệu 3 kho
@@ -91,7 +111,8 @@ Hướng dẫn đầy đủ: [Docs/deploy/huong-dan-deploy.md](Docs/deploy/huong
 | Gì | Lệnh |
 |---|---|
 | Unit + integration test backend | `cd Backend` rồi `mvnw.cmd clean verify` |
-| Build + lint frontend | `cd Frontend` rồi `npm run build` và `npm run lint` |
+| Build + lint + test frontend | `cd Frontend` rồi `npm run build`, `npm run lint`, `npm test` |
+| Test BFF | `cd Bff` rồi `npm test` và `npm run typecheck` |
 | UAT tự động (bảo mật + p95 ≤ 500 ms) trên hệ thống đang chạy | `python deploy\uat\uat_check.py all --report ..\Docs\uat\ket-qua-uat-tu-dong.md` |
 
 Kịch bản UAT, mẫu ghi lỗi và kết quả: [Docs/uat/huong-dan-uat.md](Docs/uat/huong-dan-uat.md).

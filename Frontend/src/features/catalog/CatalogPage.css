@@ -399,6 +399,12 @@
   font-size: 13px;
 }
 
+.catalog-toast.is-error {
+  border-color: #ffccc7;
+  color: #a8071a;
+  background: #fff2f0;
+}
+
 .catalog-toast > button {
   margin-left: auto;
   border: 0;

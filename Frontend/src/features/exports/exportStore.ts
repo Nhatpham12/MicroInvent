@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
-import { catalogConfigs } from '../catalog/catalogData'
+import { catalogSeed } from '../catalog/catalogSeed'
 import { warehouseSeed, useWarehouseStore } from '../warehouses/warehouseStore'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 import { applyInventoryMovements, stockAt } from '../inventory/mockInventory'
@@ -90,8 +90,8 @@ export type ExportInput = Omit<
   shortages: ExportShortage[]
 }
 
-const products = catalogConfigs.products.seed
-const customers = catalogConfigs.customers.seed
+const products = catalogSeed.products
+const customers = catalogSeed.customers
 
 function line(productIndex: number, qty: number, unitPrice: number | undefined, available: number, serials: string[] = []): ExportLine {
   const product = products[productIndex]

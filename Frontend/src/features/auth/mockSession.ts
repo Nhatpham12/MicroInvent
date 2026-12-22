@@ -1,4 +1,4 @@
-import { getAuthSession } from '../../services/apiClient'
+import { useAuthStore } from './authStore'
 
 export type MockRole = 'ADMIN' | 'MANAGER' | 'STOREKEEPER' | 'SALES' | 'ACCOUNTANT'
 
@@ -38,15 +38,14 @@ function storedUsername() {
 }
 
 export function getMockSessionUser(): MockUser {
-  const authSession = getAuthSession()
-  if (authSession) {
-    const role = authSession.user.role as MockRole
+  const authUser = useAuthStore.getState().user
+  if (authUser) {
     return {
-      id: authSession.user.id,
-      username: authSession.user.username,
-      fullName: authSession.user.fullName,
-      displayName: authSession.user.fullName,
-      roles: [role],
+      id: authUser.id,
+      username: authUser.username,
+      fullName: authUser.fullName,
+      displayName: authUser.fullName,
+      roles: [authUser.role as MockRole],
     }
   }
   const username = storedUsername()

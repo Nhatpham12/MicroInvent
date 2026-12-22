@@ -9,12 +9,16 @@ npm ci
 npm run dev
 ```
 
-Copy `.env.example` to `.env` when the API gateway is not using the default local address.
+Run the backend and the BFF (`../Bff`, `npm run dev`) first. Vite proxies `/api` to the BFF
+(`BFF_URL`, default `http://localhost:3000`) and `/ws` to the gateway. Copy `.env.example` to `.env.local` to change options.
 
 ## API integration
 
-- Login, refresh, logout, forgot-password OTP, verify OTP, and reset-password use `http://localhost:8080/api/v1`.
-- The tenant header defaults to `tigernet`.
+- The frontend never holds tokens: it calls the BFF at `/api` with the HttpOnly session cookie `mi_sid`
+  (`src/api/http.ts`, `withCredentials`, `X-Requested-With` on every request against CSRF).
+- Login, logout, current user (`/api/auth/me`), forgot-password OTP, verify OTP and reset-password go through the BFF
+  (`src/api/auth.ts`, `src/features/auth/authStore.ts`). Route and menu role checks use the role of the BFF session.
+- Catalog screens load from the BFF. Audit log and backup screens use the BFF when `VITE_API_MODE=api`.
 - Development account: `admin / Admin@123`.
 
 ## Current screens
@@ -24,7 +28,7 @@ Copy `.env.example` to `.env` when the API gateway is not using the default loca
 - `/notifications` — sample notification center with unread filters and read-state actions
 - `/warranties` — sample warranty-term catalog and warranty export lookup
 - `/settings` — read-only view of seeded backend configuration defaults
-- `/login` — demo login (`admin` / `123456`)
+- `/login` — login through the BFF
 - `/forgot-password` — email, OTP, and new-password flow
 - `/catalog/products`
 - `/catalog/groups`
@@ -47,7 +51,7 @@ Màn admin mặc định dùng dữ liệu mẫu; `VITE_API_MODE=api` để gọ
 
 Deploy: `Dockerfile` build FE rồi phục vụ bằng Caddy (xem `Backend/docker-compose.prod.yml`, `Docs/deploy/`).
 
-Dashboard, reports, notifications, warranties, settings, catalog, receipt, export, hold, transfer, rental, sales-return, stocktake, payment, warehouse, and user-management screens currently use local sample data or integration status. The login/session and route/role checks are frontend-only demo behavior, not an authentication or authorization boundary; the only demo account is `admin` / `123456`. Reported document values are not recognized revenue or cash flow, catalog stock is not warehouse-level inventory, notification state resets on reload, warranty coverage dates are not available in the frontend data, and settings are not loaded from or saved to the backend.
+Dashboard, reports, notifications, warranties, settings, receipt, export, hold, transfer, rental, sales-return, stocktake, payment, warehouse, and user-management screens currently use local sample data or integration status. Route/role checks in the frontend only hide screens; the backend still enforces permissions. Reported document values are not recognized revenue or cash flow, catalog stock is not warehouse-level inventory, notification state resets on reload, warranty coverage dates are not available in the frontend data, and settings are not loaded from or saved to the backend.
 Changes only update local sample state; API integration is not connected yet.
 See [OPEN-QUESTIONS.md](./OPEN-QUESTIONS.md) for unresolved business rules and integration contracts.
 

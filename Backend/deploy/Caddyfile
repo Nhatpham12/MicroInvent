@@ -1,4 +1,4 @@
-# Caddy (container "web" trong docker-compose.prod.yml): HTTPS tự động + FE + reverse proxy về api-gateway.
+# Caddy (container "web" trong docker-compose.prod.yml): HTTPS tự động + FE + reverse proxy về BFF và api-gateway.
 # DOMAIN=localhost khi thử trên máy: Caddy dùng chứng chỉ nội bộ (trình duyệt báo không tin cậy, bấm tiếp tục).
 {
 	email {$ACME_EMAIL}
@@ -7,11 +7,23 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# API + WebSocket STOMP (/ws) + Swagger gộp ở gateway. Header X-Forwarded-* để gateway ghi đúng IP người dùng.
-	@backend path /api/* /ws /ws/* /swagger-ui.html /swagger-ui/* /v3/api-docs* /api-docs/* /webjars/*
+	# API gateway (/api/v1, script UAT / seed / Swagger) + WebSocket STOMP (/ws). Header X-Forwarded-* để gateway ghi
+	# đúng IP người dùng.
+	@backend path /api/v1/* /ws /ws/* /swagger-ui.html /swagger-ui/* /v3/api-docs* /api-docs/* /webjars/*
 	handle @backend {
 		reverse_proxy api-gateway:8080 {
 			# Xuất file / backup có thể chạy lâu hơn mặc định
+			transport http {
+				read_timeout 120s
+			}
+		}
+	}
+
+	# BFF của frontend: mọi /api/* còn lại (đăng nhập, danh mục, nhật ký, backup...). BFF giữ token ở server, trình duyệt
+	# chỉ có cookie phiên mi_sid (HttpOnly, Secure, SameSite=Strict).
+	@bff path /api/*
+	handle @bff {
+		reverse_proxy bff:3000 {
 			transport http {
 				read_timeout 120s
 			}

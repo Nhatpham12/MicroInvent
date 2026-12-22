@@ -61,3 +61,10 @@ input:focus-visible {
 #root {
   min-height: 100vh;
 }
+
+.session-loading {
+  margin: 0;
+  padding: 48px 16px;
+  color: var(--color-neutral-7);
+  text-align: center;
+}

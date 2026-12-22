@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import { catalogConfigs } from '../catalog/catalogData'
+import { catalogSeed } from '../catalog/catalogSeed'
 import { warehouseSeed } from '../warehouses/warehouseStore'
 
-const products = catalogConfigs.products.seed
+const products = catalogSeed.products
 
 export type InventoryMovement = {
   productId: number

@@ -5,9 +5,10 @@ Encrypt tự động), có sẵn dữ liệu demo 3 kho.
 
 ```
 Internet ──443/80──▶ web (Caddy: HTTPS + FE React build sẵn)
-                       ├── /api/*, /ws, /swagger-ui ─▶ api-gateway:8080 ─▶ 10 service (Eureka)
+                       ├── /api/* (trừ /api/v1) ─▶ bff:3000 (phiên đăng nhập, cookie HttpOnly) ─▶ api-gateway:8080
+                       ├── /api/v1/*, /ws, /swagger-ui ─▶ api-gateway:8080 ─▶ 10 service (Eureka)
                        └── /mailpit/ ─▶ mailpit:8025 (hộp thư OTP demo, có mật khẩu)
-MySQL, RabbitMQ, Redis, Eureka, các service: chỉ trong mạng Docker, không mở cổng ra ngoài.
+MySQL, RabbitMQ, Redis, Eureka, BFF, các service: chỉ trong mạng Docker, không mở cổng ra ngoài.
 ```
 
 ## 1. Chuẩn bị

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { hasMockRole } from '../auth/mockAuth'
 import { mockSessionUser } from '../auth/mockSession'
-import { catalogConfigs } from '../catalog/catalogData'
+import { catalogSeed } from '../catalog/catalogSeed'
 import { applyInventoryMovements } from '../inventory/mockInventory'
 import { getAvailableStock, registerStockAvailabilitySources } from '../inventory/stockAvailability'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
@@ -97,7 +97,7 @@ export type ReceiveTransferLineInput = {
   serialsDamaged?: string[]
 }
 
-const products = catalogConfigs.products.seed.map((product) => ({
+const products = catalogSeed.products.map((product) => ({
   id: product.id,
   code: product.code,
   name: product.name,

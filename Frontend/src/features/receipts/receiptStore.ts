@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { catalogConfigs } from '../catalog/catalogData'
+import { catalogSeed } from '../catalog/catalogSeed'
 import { warehouseSeed } from '../warehouses/warehouseStore'
 import { getWarehouseTransactionLock } from '../stocktakes/stocktakeStore'
 
@@ -64,8 +64,8 @@ export type ReceiptInput = Omit<
   status?: ReceiptStatus
 }
 
-const products = catalogConfigs.products.seed
-const suppliers = catalogConfigs.suppliers.seed
+const products = catalogSeed.products
+const suppliers = catalogSeed.suppliers
 
 const initialReceipts: Receipt[] = [
   {
@@ -229,7 +229,7 @@ export const receiptPartners = {
     id: supplier.id,
     name: supplier.name,
   })),
-  customers: catalogConfigs.customers.seed.map((customer) => ({
+  customers: catalogSeed.customers.map((customer) => ({
     id: customer.id,
     name: customer.name,
   })),

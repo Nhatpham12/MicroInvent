@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authenticateMockUser, clearMockSession, hasMockRole, isMockAuthenticated } from './mockAuth'
+import { useAuthStore } from './authStore'
+import { getMockSessionUser } from './mockSession'
 
 describe('mock frontend session', () => {
   const values = new Map<string, string>()
@@ -30,5 +32,26 @@ describe('mock frontend session', () => {
     expect(hasMockRole(['ADMIN'])).toBe(false)
     clearMockSession()
     expect(isMockAuthenticated()).toBe(false)
+  })
+})
+
+describe('phiên đăng nhập thật qua BFF', () => {
+  afterEach(() => {
+    useAuthStore.setState({ user: null, status: 'loading' })
+  })
+
+  it('vai trò và trạng thái đăng nhập lấy từ phiên BFF', () => {
+    expect(isMockAuthenticated()).toBe(false)
+    useAuthStore.setState({
+      status: 'authed',
+      user: {
+        id: 9, username: 'quanly', email: 'ql@example.com', fullName: 'Quản lý', role: 'MANAGER', roleName: 'Quản lý',
+        allWarehouses: false, defaultWarehouseId: 1, defaultWarehouse: { id: 1, code: 'HN01', name: 'Kho HN' },
+      },
+    })
+    expect(isMockAuthenticated()).toBe(true)
+    expect(hasMockRole(['MANAGER'])).toBe(true)
+    expect(hasMockRole(['ADMIN'])).toBe(false)
+    expect(getMockSessionUser()).toMatchObject({ username: 'quanly', roles: ['MANAGER'] })
   })
 })

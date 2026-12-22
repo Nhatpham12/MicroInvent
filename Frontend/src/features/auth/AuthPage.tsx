@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { forgotPassword, getApiErrorMessage, login, resetPassword, verifyOtp } from '../../services/authApi'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { forgotPassword, resetPassword, verifyOtp } from '../../api/auth'
+import { errorMessage } from '../../api/http'
+import { useAuthStore } from './authStore'
 import './AuthPage.css'
 
 type AuthPageProps = {
@@ -68,6 +70,7 @@ function StepIndicator({ active }: { active: ForgotStep }) {
 
 function AuthPage({ mode }: AuthPageProps) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [step, setStep] = useState<ForgotStep>(1)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -77,7 +80,9 @@ function AuthPage({ mode }: AuthPageProps) {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [resetToken, setResetToken] = useState('')
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState((location.state as { notice?: string } | null)?.notice ?? '')
+  const [busy, setBusy] = useState(false)
+  const login = useAuthStore((state) => state.login)
 
   const forgotMode = mode === 'forgot'
 
@@ -86,7 +91,19 @@ function AuthPage({ mode }: AuthPageProps) {
     setError(message)
   }
 
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+  /** Chạy một thao tác gọi BFF: khóa nút trong lúc chờ, lỗi hiển thị dưới form. */
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    try {
+      await action()
+    } catch (caught) {
+      showError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -96,15 +113,13 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    try {
+    void run(async () => {
       await login(username.trim(), password)
       navigate('/dashboard', { replace: true })
-    } catch (error) {
-      showError(getApiErrorMessage(error))
-    }
+    })
   }
 
-  async function handleSendOtp(event: FormEvent<HTMLFormElement>) {
+  function handleSendOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -114,16 +129,14 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    try {
+    void run(async () => {
       await forgotPassword(email.trim())
       setStep(2)
-      setNotice('Mã OTP đã được yêu cầu. Kiểm tra email hoặc Mailpit trong môi trường dev.')
-    } catch (error) {
-      showError(getApiErrorMessage(error))
-    }
+      setNotice('Nếu email đã đăng ký, mã OTP đã được gửi. Vui lòng kiểm tra hộp thư.')
+    })
   }
 
-  async function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
+  function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -133,16 +146,13 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    try {
-      const response = await verifyOtp(email.trim(), otp.trim())
-      setResetToken(response.resetToken)
+    void run(async () => {
+      setResetToken(await verifyOtp(email.trim(), otp))
       setStep(3)
-    } catch (error) {
-      showError(getApiErrorMessage(error))
-    }
+    })
   }
 
-  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+  function handleResetPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
     setNotice('')
@@ -157,23 +167,19 @@ function AuthPage({ mode }: AuthPageProps) {
       return
     }
 
-    try {
+    void run(async () => {
       await resetPassword(resetToken, newPassword)
-      setNotice('Mật khẩu đã được đặt lại. Bạn có thể đăng nhập bằng mật khẩu mới.')
-      setTimeout(() => navigate('/login'), 800)
-    } catch (error) {
-      showError(getApiErrorMessage(error))
-    }
+      navigate('/login', { replace: true, state: { notice: 'Đã đổi mật khẩu. Vui lòng đăng nhập lại.' } })
+    })
   }
 
-  async function handleResendOtp() {
+  function handleResendOtp() {
     setError('')
-    try {
+    setNotice('')
+    void run(async () => {
       await forgotPassword(email.trim())
-      setNotice('Đã yêu cầu gửi lại mã OTP.')
-    } catch (error) {
-      showError(getApiErrorMessage(error))
-    }
+      setNotice('Đã gửi lại mã OTP.')
+    })
   }
 
   function returnToLogin() {
@@ -231,9 +237,12 @@ function AuthPage({ mode }: AuthPageProps) {
               </div>
 
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
-                Đăng nhập
+              <button className="primary-button" disabled={busy} type="submit">
+                {busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
               </button>
+              <p className="auth-helper">
+                Chưa có tài khoản? Liên hệ quản trị viên để được cấp.
+              </p>
               {import.meta.env.DEV && (
                 <p className="auth-helper">
                   Tài khoản dev: <strong>admin / Admin@123</strong>. Tài khoản khác: thukho / Thukho@123 hoặc banhang / Thukho@123.
@@ -256,7 +265,7 @@ function AuthPage({ mode }: AuthPageProps) {
               </label>
 
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
+              <button className="primary-button" disabled={busy} type="submit">
                 Gửi mã OTP
               </button>
               <button className="text-button back-link" onClick={returnToLogin} type="button">
@@ -282,13 +291,13 @@ function AuthPage({ mode }: AuthPageProps) {
 
               <div className="resend-row">
                 <span>Gửi lại mã sau 60 giây</span>
-                <button className="text-button" onClick={handleResendOtp} type="button">
+                <button className="text-button" disabled={busy} onClick={handleResendOtp} type="button">
                   Gửi lại mã
                 </button>
               </div>
 
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
+              <button className="primary-button" disabled={busy} type="submit">
                 Xác nhận
               </button>
               <button
@@ -330,10 +339,10 @@ function AuthPage({ mode }: AuthPageProps) {
               </label>
 
               <p className="password-hint">
-                Mật khẩu cần đạt quy tắc theo SRS (độ dài, ký tự).
+                Mật khẩu 8–100 ký tự, gồm cả chữ và số.
               </p>
               <Feedback error={error} notice={notice} />
-              <button className="primary-button" type="submit">
+              <button className="primary-button" disabled={busy} type="submit">
                 Đổi mật khẩu
               </button>
             </form>

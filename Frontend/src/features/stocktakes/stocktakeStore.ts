@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { mockSessionUser } from '../auth/mockSession'
-import { catalogConfigs } from '../catalog/catalogData'
+import { catalogSeed } from '../catalog/catalogSeed'
 import { stockAt } from '../inventory/mockInventory'
 import { useWarehouseStore, warehouseSeed } from '../warehouses/warehouseStore'
 
@@ -57,7 +57,7 @@ type StocktakeStore = {
   cancel: (id: number) => string | null
 }
 
-const products = catalogConfigs.products.seed
+const products = catalogSeed.products
 const INT_MAX = 2_147_483_647
 
 function createSnapshot(productIds: number[], warehouseId: number): StocktakeItem[] {
