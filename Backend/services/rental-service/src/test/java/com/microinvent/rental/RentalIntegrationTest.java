@@ -30,12 +30,16 @@ import com.microinvent.rental.web.dto.RentalRequest;
 import com.microinvent.rental.web.dto.RentalResponse;
 import com.microinvent.rental.web.dto.RentalReturnRequest;
 import com.microinvent.rental.web.dto.RentalUpdateRequest;
+import com.microinvent.rental.web.internal.InternalRentalReportController;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,6 +110,8 @@ class RentalIntegrationTest {
     RentalContractRepository contracts;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    InternalRentalReportController rentalReport;
 
     @BeforeEach
     void setUp() {
@@ -135,8 +141,8 @@ class RentalIntegrationTest {
 
         assertThat(r.code()).matches("PCT-2026-\\d{4}");
         assertThat(r.status()).isEqualTo(RentalContract.Status.ACTIVE);
-        // (3 × 50.000 + 2 × 200.000) × 5 ngày
-        assertThat(r.totalRent()).isEqualByComparingTo("2750000");
+        // tiền thuê đã phát sinh: thuê từ hôm nay → tính tối thiểu 1 ngày, (3 × 50.000 + 2 × 200.000) × 1
+        assertThat(r.totalRent()).isEqualByComparingTo("550000");
         assertThat(r.items()).extracting(RentalResponse.RentalItemView::unitCost)
                 .usingElementComparator(BigDecimal::compareTo).containsExactly(new BigDecimal("1000"), new BigDecimal("9000"));
         assertThat(r.customerSnapshot()).containsEntry("name", "Công ty A");
@@ -151,6 +157,38 @@ class RentalIntegrationTest {
                 eq(new InventoryClient.CommitRequest("RENTAL", r.id(), 7, "RENT")));
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ?", String.class, r.id()))
                 .containsExactly("rental.created");
+    }
+
+    /**
+     * Báo cáo cho thuê / công nợ (#66, #67) phải hiện tiền thuê đã phát sinh như API phiếu (accruedRent), không chỉ
+     * total_rent đã chốt: phiếu đang mở chưa trả lần nào có total_rent = 0 nhưng vẫn nợ tiền thuê.
+     */
+    @Test
+    void reportShowsAccruedRentOfOpenContractsAndUnpaidOnlyFindsThem() {
+        // đang thuê từ 06/12, hạn 16/12 → tới 10/12 phát sinh 4 ngày × 2 × 50.000
+        RentalResponse open = rentals.create(rent(TODAY.minusDays(4), TODAY.plusDays(6), "0", line(PLAIN, 2, null, null)));
+        // thuê 01/11–20/11, chưa trả → tính tới hạn trả: 19 ngày × 50.000 (quá hạn tính phạt riêng)
+        RentalResponse overdue = rentals.create(rent(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 20), "0",
+                line(PLAIN, 1, null, null)));
+        // thuê 3 cái từ 01/12, trả 1 cái 05/12 → chốt 1 × 4 ngày, còn 2 cái × 9 ngày
+        RentalResponse partial = rentals.create(rent(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 20), "0",
+                line(PLAIN, 3, null, null)));
+        partial = rentals.returnItems(partial.id(), new RentalReturnRequest(1, LocalDate.of(2026, 12, 5), "Nhập bù",
+                List.of(new RentalReturnRequest.ReturnLine(partial.items().get(0).id(), 1, null, null))));
+
+        Map<Integer, InternalRentalReportController.Contract> unpaid = rentalReport
+                .report(null, null, null, true, null, null, null, 1000).data().stream()
+                .collect(Collectors.toMap(InternalRentalReportController.Contract::id, Function.identity()));
+
+        assertThat(unpaid).containsKeys(open.id(), overdue.id(), partial.id());
+        assertThat(unpaid.get(open.id()).totalRent()).isEqualByComparingTo("400000");
+        assertThat(unpaid.get(overdue.id()).totalRent()).isEqualByComparingTo("950000");
+        assertThat(unpaid.get(partial.id()).totalRent()).isEqualByComparingTo("1100000");
+        for (RentalResponse r : List.of(open, overdue, partial)) {
+            InternalRentalReportController.Contract c = unpaid.get(r.id());
+            assertThat(c.totalRent()).isEqualByComparingTo(rentals.get(r.id()).totalRent());
+            assertThat(c.outstanding()).isEqualByComparingTo(c.totalRent().add(c.penaltyAmount()));
+        }
     }
 
     @Test
@@ -261,15 +299,16 @@ class RentalIntegrationTest {
         assertThat(r.depositRemaining()).isEqualByComparingTo("0");
         assertThat(r.items().get(1).returnedSerials()).containsExactly("SN-A", "SN-B");
         assertThat(r.returns()).extracting(RentalResponse.RentalReturnView::code).allMatch(c -> c.matches("PTH-2026-\\d{4}"));
-        // (3 × 50.000 + 2 × 200.000) × 19 ngày, chốt theo từng lượt trả
-        assertThat(r.totalRent()).isEqualByComparingTo("10450000");
+        // chốt theo từng lượt trả: lượt 1 trả sớm 18/11 → 17 ngày (50.000 + 200.000) × 17; lượt 2 trả trễ → tính tới
+        // hạn 19 ngày (2 × 50.000 + 200.000) × 19, phần quá hạn là phạt
+        assertThat(r.totalRent()).isEqualByComparingTo("9950000");
 
         assertCode(() -> rentals.returnItems(id, new RentalReturnRequest(1, null, null,
                 List.of(new RentalReturnRequest.ReturnLine(plainItem, 1, null, null)))), ErrorCode.CONFLICT);
         assertThat(jdbc.queryForList("SELECT event_type FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
                 String.class, id)).containsExactly("rental.created", "rental.returned", "rental.returned");
 
-        // payload cho report-service (Docs/api/report-events.md): tiền thuê theo SL trả × giá/ngày × 19 ngày thuê,
+        // payload cho report-service (Docs/api/report-events.md): tiền thuê theo SL trả × giá/ngày × số ngày đã thuê,
         // phạt của từng lượt (không cộng dồn), kho xuất, người lập phiếu
         List<com.fasterxml.jackson.databind.JsonNode> events = jdbc.queryForList("""
                 SELECT payload FROM outbox_events WHERE aggregate_id = ? AND event_type = 'rental.returned' ORDER BY id
@@ -282,8 +321,8 @@ class RentalIntegrationTest {
         assertThat(first.path("penaltyAmount").decimalValue()).isEqualByComparingTo("0");
         assertThat(first.path("lines")).extracting(l -> l.path("productId").asInt(), l -> l.path("qty").asInt(),
                 l -> l.path("rentAmount").decimalValue().stripTrailingZeros().toPlainString())
-                .containsExactly(org.assertj.core.groups.Tuple.tuple(PLAIN, 1, "950000"),
-                        org.assertj.core.groups.Tuple.tuple(SERIAL, 1, "3800000"));
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(PLAIN, 1, "850000"),
+                        org.assertj.core.groups.Tuple.tuple(SERIAL, 1, "3400000"));
         com.fasterxml.jackson.databind.JsonNode second = events.get(1);
         assertThat(second.path("penaltyAmount").decimalValue()).isEqualByComparingTo("6000000");
         assertThat(second.path("contractPenaltyAmount").decimalValue()).isEqualByComparingTo("6000000");
@@ -312,11 +351,16 @@ class RentalIntegrationTest {
 
     @Test
     void extendRecomputesRentAndValidates() {
-        RentalResponse r = rentals.create(rent(TODAY, TODAY.plusDays(2), "100000", line(PLAIN, 1, null, null)));
+        // thuê từ 06/12, hạn 08/12 → hôm nay 10/12 đã phát sinh 2 ngày (tới hạn)
+        RentalResponse r = rentals.create(rent(TODAY.minusDays(4), TODAY.minusDays(2), "100000",
+                line(PLAIN, 1, null, null)));
+        assertThat(r.totalRent()).isEqualByComparingTo("100000");
+        // gia hạn tới 16/12 → phát sinh tới hôm nay: 4 ngày
         r = rentals.update(r.id(), new RentalUpdateRequest(TODAY.plusDays(6), null, "Khách xin gia hạn"));
-        assertThat(r.totalRent()).isEqualByComparingTo("300000");
+        assertThat(r.totalRent()).isEqualByComparingTo("200000");
         Integer id = r.id();
-        assertCode(() -> rentals.update(id, new RentalUpdateRequest(TODAY, null, null)), ErrorCode.VALIDATION_ERROR);
+        assertCode(() -> rentals.update(id, new RentalUpdateRequest(TODAY.minusDays(4), null, null)),
+                ErrorCode.VALIDATION_ERROR);
     }
 
     @Test
@@ -332,9 +376,9 @@ class RentalIntegrationTest {
         // hạn mới trước ngày đã trả → 400
         assertCode(() -> rentals.update(id, new RentalUpdateRequest(LocalDate.of(2026, 12, 7), null, null)),
                 ErrorCode.VALIDATION_ERROR);
-        // gia hạn tới 21/12 (20 ngày): 2 cái còn lại × 50.000 × 20 + 200.000 đã chốt
+        // gia hạn tới 21/12: 2 cái còn lại phát sinh tới hôm nay 10/12 (9 ngày) × 50.000 + 200.000 đã chốt
         r = rentals.update(id, new RentalUpdateRequest(LocalDate.of(2026, 12, 21), null, null));
-        assertThat(r.totalRent()).isEqualByComparingTo("2200000");
+        assertThat(r.totalRent()).isEqualByComparingTo("1100000");
     }
 
     @Test

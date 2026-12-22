@@ -13,7 +13,8 @@ import java.time.LocalDateTime;
 /**
  * Ghi nhận thanh toán (#59). Phiếu bán (EXPORT_SLIP): IN = khách trả (CASH, BANK_TRANSFER, DEPOSIT_DEDUCT = trừ
  * cọc), OUT = hoàn tiền khách (CASH, BANK_TRANSFER) hoặc trả lại vào cọc (DEPOSIT_DEDUCT). Phiếu nhập (RECEIPT):
- * OUT = trả NCC, IN = NCC hoàn tiền. paidAt bỏ trống = bây giờ; không ghi múi giờ = giờ Việt Nam.
+ * OUT = trả NCC, IN = NCC hoàn tiền. Phiếu đổi trả (SALES_RETURN): chỉ OUT = hoàn tiền cho khách (CASH, BANK_TRANSFER),
+ * tổng ≤ refundAmount. paidAt bỏ trống = bây giờ; không ghi múi giờ = giờ Việt Nam.
  */
 public record PaymentRequest(
         @NotNull(message = "Thiếu loại chứng từ") Payment.RefType refType,

@@ -23,15 +23,18 @@ import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.sales.client.CatalogClient;
 import com.microinvent.sales.client.InventoryClient;
 import com.microinvent.sales.domain.ExportSlip;
+import com.microinvent.sales.domain.Payment;
 import com.microinvent.sales.domain.SalesReturn;
 import com.microinvent.sales.domain.SalesReturnItem;
 import com.microinvent.sales.domain.VatRate;
 import com.microinvent.sales.repository.SalesDocumentDao;
 import com.microinvent.sales.repository.SalesReturnRepository;
 import com.microinvent.sales.service.ExportSlipService;
+import com.microinvent.sales.service.PaymentService;
 import com.microinvent.sales.service.SalesReturnService;
 import com.microinvent.sales.web.dto.ExportSlipRequest;
 import com.microinvent.sales.web.dto.ExportSlipResponse;
+import com.microinvent.sales.web.dto.PaymentRequest;
 import com.microinvent.sales.web.dto.SalesReturnRequest;
 import com.microinvent.sales.web.dto.SalesReturnResponse;
 import java.math.BigDecimal;
@@ -103,6 +106,8 @@ class SalesReturnIntegrationTest {
     JdbcTemplate jdbc;
     @Autowired
     SalesDocumentDao documents;
+    @Autowired
+    PaymentService payments;
 
     private static int serialSeq = 1;
     private ExportSlipResponse slip;
@@ -312,6 +317,26 @@ class SalesReturnIntegrationTest {
         SalesDocumentDao.SlipRow ex = documents.findSlip(r.newExportSlipId()).orElseThrow();
         assertThat(ex.outstanding()).isEqualByComparingTo("0");
         assertThat(ex.paymentStatus()).isEqualTo("PAID");
+    }
+
+    @Test
+    void afterReturnCustomerRefundGoesThroughSalesReturnNotOriginalSlip() {
+        // phiếu gốc đã thu đủ 2.750.000, trả 2 × SP 21: hoàn thật 198.000 theo phiếu đổi trả, returned_credit = 0
+        paidInFull();
+        SalesReturnResponse r = service.complete(service.create(req(2, List.of(item(plainItem, 2, null)), null)).id());
+        assertThat(r.refundAmount()).isEqualByComparingTo("198000");
+
+        // hoàn ở phiếu gốc → 400 (nếu cho thì paid_amount giảm, phiếu gốc hiện nợ ảo 198.000)
+        assertCode(() -> payments.create(new PaymentRequest(Payment.RefType.EXPORT_SLIP, slip.id(),
+                Payment.Direction.OUT, new BigDecimal("198000"), Payment.Method.CASH, null, null, null)),
+                ErrorCode.VALIDATION_ERROR);
+        SalesDocumentDao.SlipRow orig = documents.findSlip(slip.id()).orElseThrow();
+        assertThat(orig.paidAmount()).isEqualByComparingTo("2750000");
+        assertThat(orig.outstanding()).isEqualByComparingTo("0");
+
+        payments.create(new PaymentRequest(Payment.RefType.SALES_RETURN, r.id(), Payment.Direction.OUT,
+                new BigDecimal("198000"), Payment.Method.CASH, null, null, null));
+        assertThat(documents.findSlip(slip.id()).orElseThrow().outstanding()).isEqualByComparingTo("0");
     }
 
     @Test

@@ -41,8 +41,8 @@ public class PaymentController {
         this.service = service;
     }
 
-    @Operation(summary = "Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập. "
-            + "Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lại thanh toán đã ghi, không ghi lần 2")
+    @Operation(summary = "Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập; hoàn tiền "
+            + "khách theo phiếu đổi trả (SALES_RETURN, chỉ OUT, tổng ≤ refundAmount). Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lại thanh toán đã ghi, không ghi lần 2")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @RequireRoles({"ADMIN", "ACCOUNTANT", "MANAGER", "SALES"})

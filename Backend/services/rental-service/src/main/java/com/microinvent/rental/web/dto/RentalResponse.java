@@ -10,7 +10,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-/** Phiếu thuê / mượn; chi tiết kèm dòng hàng và lịch sử trả (danh sách thì items / returns = null). */
+/**
+ * Phiếu thuê / mượn; chi tiết kèm dòng hàng và lịch sử trả (danh sách thì items / returns = null). {@code totalRent}:
+ * tiền thuê đã phát sinh tới hôm nay (đã chốt ở các lượt trả + phần chưa trả tính tới min(hôm nay, hạn trả)).
+ */
 public record RentalResponse(Integer id, String code, RentalContract.Type rentalType, Integer warehouseId,
         Integer customerId, Map<String, Object> customerSnapshot, LocalDate startDate, LocalDate dueDate,
         RentalContract.Status status, boolean overdue, long overdueDays, BigDecimal depositAmount,
@@ -54,7 +57,7 @@ public record RentalResponse(Integer id, String code, RentalContract.Type rental
         return new RentalResponse(c.getId(), c.getCode(), c.getRentalType(), c.getWarehouseId(), c.getCustomerId(),
                 c.getCustomerSnapshot(), c.getStartDate(), c.getDueDate(), c.getStatus(), overdueDays > 0,
                 overdueDays, c.getDepositAmount(), c.getDepositDeducted(),
-                c.getDepositAmount().subtract(c.getDepositDeducted()), c.getTotalRent(), c.getPenaltyAmount(),
+                c.getDepositAmount().subtract(c.getDepositDeducted()), c.accruedRent(today), c.getPenaltyAmount(),
                 c.getPaidAmount(), c.getPaymentStatus(), c.getNote(), c.getCreatedBy(), c.getCreatedAt(),
                 c.getUpdatedAt(), withLines ? c.getItems().stream().map(RentalItemView::of).toList() : null,
                 withLines ? c.getReturns().stream().map(RentalReturnView::of).toList() : null);

@@ -14,6 +14,7 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -119,5 +120,27 @@ public class RentalContract {
 
     public boolean isOpen() {
         return status == Status.ACTIVE || status == Status.PARTIAL_RETURNED || status == Status.OVERDUE;
+    }
+
+    /**
+     * Số ngày tính tiền thuê nếu trả vào ngày {@code until}: từ ngày bắt đầu tới {@code until} nhưng không quá hạn trả
+     * (quá hạn thì tính phạt riêng), tối thiểu 1 ngày.
+     */
+    public long rentDays(LocalDate until) {
+        LocalDate end = until.isBefore(dueDate) ? until : dueDate;
+        return Math.max(1, ChronoUnit.DAYS.between(startDate, end));
+    }
+
+    /**
+     * Tiền thuê đã phát sinh tới hôm nay: tiền đã chốt ở các lượt trả (total_rent) + phần chưa trả tính tới
+     * min(hôm nay, hạn trả). Phiếu đã đóng chỉ còn phần đã chốt.
+     */
+    public BigDecimal accruedRent(LocalDate today) {
+        if (!isOpen()) {
+            return totalRent;
+        }
+        long days = rentDays(today);
+        return items.stream().map(i -> i.getDailyRate().multiply(BigDecimal.valueOf((long) i.remaining() * days)))
+                .reduce(totalRent, BigDecimal::add);
     }
 }

@@ -1,27 +1,49 @@
 package com.microinvent.inventory.repository;
 
 import com.microinvent.inventory.domain.StockMovement;
+import jakarta.persistence.criteria.Predicate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 
-public interface StockMovementRepository extends JpaRepository<StockMovement, Long> {
+public interface StockMovementRepository extends JpaRepository<StockMovement, Long>,
+        JpaSpecificationExecutor<StockMovement> {
 
-    /** Nhật ký biến động trong các kho được xem; khoảng thời gian [from, to). */
-    @Query("""
-            SELECT m FROM StockMovement m
-            WHERE (:allWarehouses = TRUE OR m.warehouseId IN :ids)
-              AND (:productId IS NULL OR m.productId = :productId)
-              AND (:type IS NULL OR m.movementType = :type)
-              AND (:from IS NULL OR m.createdAt >= :from)
-              AND (:to IS NULL OR m.createdAt < :to)
-            """)
-    Page<StockMovement> search(boolean allWarehouses, Collection<Integer> ids, Integer productId,
-            StockMovement.Type type, LocalDateTime from, LocalDateTime to, Pageable pageable);
+    /**
+     * Nhật ký biến động trong các kho được xem; khoảng thời gian [from, to). Điều kiện dựng động – chỉ bộ lọc có
+     * giá trị mới vào câu SQL: dạng "(:x IS NULL OR cột = :x)" làm MySQL bỏ covering index, COUNT trên bảng
+     * triệu dòng chậm gấp ~8 lần (đo T51, Docs/Bao_cao_hieu_nang_W9_Quan.md).
+     */
+    default Page<StockMovement> search(boolean allWarehouses, Collection<Integer> ids, Integer productId,
+            StockMovement.Type type, LocalDateTime from, LocalDateTime to, Pageable pageable) {
+        Specification<StockMovement> spec = (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            if (!allWarehouses) {
+                where.add(root.get("warehouseId").in(ids));
+            }
+            if (productId != null) {
+                where.add(cb.equal(root.get("productId"), productId));
+            }
+            if (type != null) {
+                where.add(cb.equal(root.get("movementType"), type));
+            }
+            if (from != null) {
+                where.add(cb.greaterThanOrEqualTo(root.get("createdAt"), from));
+            }
+            if (to != null) {
+                where.add(cb.lessThan(root.get("createdAt"), to));
+            }
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+        return findAll(spec, pageable);
+    }
 
     /** Số lượng còn lại (tổng qty_change) mà 1 chứng từ đã đưa vào 1 kho cho 1 sản phẩm – giới hạn số đảo được. */
     @Query("""

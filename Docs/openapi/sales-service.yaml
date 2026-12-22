@@ -1,4 +1,4 @@
-# sales-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 08/12/2026 – bản cuối (T54).
+# sales-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 22/12/2026 – bản cuối (T54).
 # Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/sales (qua gateway), đổi servers về gateway.
 # Phụ trách: Quân (phiếu xuất, đổi trả) + Nhật (thanh toán, công nợ, bảo hành).
 openapi: 3.1.0
@@ -290,8 +290,9 @@ paths:
     post:
       tags:
       - Thanh toán
-      summary: 'Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập. Header Idempotency-Key (khuyên
-        dùng): gửi lại cùng key trả lại thanh toán đã ghi, không ghi lần 2'
+      summary: 'Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập; hoàn tiền khách theo phiếu
+        đổi trả (SALES_RETURN, chỉ OUT, tổng ≤ refundAmount). Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lại
+        thanh toán đã ghi, không ghi lần 2'
       operationId: create_1
       parameters:
       - name: Idempotency-Key

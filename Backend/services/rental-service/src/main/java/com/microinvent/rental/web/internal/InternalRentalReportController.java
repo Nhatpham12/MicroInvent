@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.math.BigDecimal;
 import java.sql.Date;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -44,7 +45,11 @@ public class InternalRentalReportController {
             BigDecimal dailyRate) {
     }
 
-    /** @param outstanding tiền thuê + phạt chưa thu (≥ 0) */
+    /**
+     * @param totalRent tiền thuê đã phát sinh tới hôm nay (giống {@code RentalContract#accruedRent}): phần đã chốt ở
+     *        các lượt trả + phần chưa trả tính tới min(hôm nay, hạn trả)
+     * @param outstanding tiền thuê + phạt chưa thu (≥ 0)
+     */
     public record Contract(Integer id, String code, String rentalType, Integer warehouseId, Integer customerId,
             String customerName, LocalDate startDate, LocalDate dueDate, String status, ReturnState state,
             long overdueDays, BigDecimal depositAmount, BigDecimal totalRent, BigDecimal penaltyAmount,
@@ -52,9 +57,11 @@ public class InternalRentalReportController {
     }
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final Clock clock;
 
-    public InternalRentalReportController(JdbcTemplate jdbc) {
+    public InternalRentalReportController(JdbcTemplate jdbc, Clock clock) {
         this.jdbc = new NamedParameterJdbcTemplate(jdbc);
+        this.clock = clock;
     }
 
     @Operation(summary = "Hợp đồng thuê / mượn (không tính đã hủy) kèm dòng hàng, tình trạng trả và tiền chưa thu. "
@@ -74,7 +81,8 @@ public class InternalRentalReportController {
         if (warehouseIds != null && warehouseIds.isEmpty()) {
             return ApiResponse.ok(List.of());
         }
-        LocalDate today = LocalDate.now(ZONE);
+        // cùng đồng hồ với RentalService (tiền thuê đã phát sinh tính tới hôm nay theo giờ Việt Nam)
+        LocalDate today = LocalDate.now(clock.withZone(ZONE));
         return ApiResponse.ok(contracts(warehouseIds, rentalType, state, unpaidOnly, from, to, returnedFrom, limit,
                 today));
     }
@@ -86,17 +94,31 @@ public class InternalRentalReportController {
                  AND NOT EXISTS (SELECT 1 FROM rental_items ri WHERE ri.contract_id = c.id
                                     AND ri.returned_qty < ri.qty)))""";
 
+    /**
+     * Tiền thuê đã phát sinh tới :today – phải giữ giống {@code RentalContract#accruedRent}: total_rent chỉ là tiền đã
+     * chốt ở các lượt trả (V4), phiếu còn mở cộng thêm (qty − returned_qty) × giá/ngày × số ngày từ ngày bắt đầu tới
+     * min(:today, hạn trả), tối thiểu 1 ngày. Dùng cho cả cột tiền thuê và điều kiện unpaidOnly.
+     */
+    static final String ACCRUED_RENT_SQL = """
+            (c.total_rent + CASE WHEN c.status IN ('ACTIVE', 'PARTIAL_RETURNED', 'OVERDUE')
+                THEN COALESCE((SELECT SUM((ri.qty - ri.returned_qty) * ri.daily_rate)
+                                 FROM rental_items ri WHERE ri.contract_id = c.id), 0)
+                     * GREATEST(1, DATEDIFF(LEAST(:today, c.due_date), c.start_date))
+                ELSE 0 END)""";
+
     List<Contract> contracts(Collection<Integer> warehouseIds, String rentalType, ReturnState state,
             boolean unpaidOnly, LocalDate from, LocalDate to, LocalDate returnedFrom, int limit, LocalDate today) {
         StringBuilder sql = new StringBuilder("""
                 SELECT c.id, c.code, c.rental_type, c.warehouse_id, c.customer_id,
                        JSON_UNQUOTE(JSON_EXTRACT(c.customer_snapshot, '$.name')) AS customer_name,
-                       c.start_date, c.due_date, c.status, c.deposit_amount, c.total_rent, c.penalty_amount,
-                       c.paid_amount, c.payment_status
+                       c.start_date, c.due_date, c.status, c.deposit_amount,
+                """ + ACCRUED_RENT_SQL + """
+                       AS rent, c.penalty_amount, c.paid_amount, c.payment_status
                   FROM rental_contracts c
                  WHERE c.status <> 'CANCELLED'
                 """);
         MapSqlParameterSource p = new MapSqlParameterSource();
+        p.addValue("today", Date.valueOf(today));
         if (warehouseIds != null) {
             sql.append(" AND c.warehouse_id IN (:wh)");
             p.addValue("wh", warehouseIds);
@@ -106,7 +128,7 @@ public class InternalRentalReportController {
             p.addValue("type", rentalType);
         }
         if (unpaidOnly) {
-            sql.append(" AND c.total_rent + c.penalty_amount > c.paid_amount");
+            sql.append(" AND ").append(ACCRUED_RENT_SQL).append(" + c.penalty_amount > c.paid_amount");
         }
         if (from != null) {
             sql.append(" AND c.start_date >= :from");
@@ -122,7 +144,6 @@ public class InternalRentalReportController {
         } else if (state != null) {
             sql.append(" AND NOT ").append(RETURNED_SQL)
                     .append(state == ReturnState.OVERDUE ? " AND c.due_date < :today" : " AND c.due_date >= :today");
-            p.addValue("today", Date.valueOf(today));
         }
         if (returnedFrom != null) {
             sql.append(" AND (c.start_date >= :returnedFrom OR NOT ").append(RETURNED_SQL).append(")");

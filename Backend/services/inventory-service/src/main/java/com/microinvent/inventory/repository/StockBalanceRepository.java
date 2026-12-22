@@ -2,18 +2,23 @@ package com.microinvent.inventory.repository;
 
 import com.microinvent.inventory.domain.StockBalance;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.criteria.Predicate;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
-public interface StockBalanceRepository extends JpaRepository<StockBalance, Long> {
+public interface StockBalanceRepository extends JpaRepository<StockBalance, Long>,
+        JpaSpecificationExecutor<StockBalance> {
 
     Optional<StockBalance> findByProductIdAndWarehouseId(Integer productId, Integer warehouseId);
 
@@ -33,15 +38,28 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, Long
             """, nativeQuery = true)
     int insertIfAbsent(Integer productId, Integer warehouseId);
 
-    /** Tồn theo (sản phẩm, kho) trong phạm vi kho được xem ({@code allWarehouses = false} → chỉ {@code ids}). */
-    @Query("""
-            SELECT b FROM StockBalance b
-            WHERE (:allWarehouses = TRUE OR b.warehouseId IN :ids)
-              AND (:productId IS NULL OR b.productId = :productId)
-              AND (:hasStock IS NULL OR (:hasStock = TRUE AND b.qtyOnHand > 0) OR (:hasStock = FALSE AND b.qtyOnHand = 0))
-            """)
-    Page<StockBalance> search(boolean allWarehouses, Collection<Integer> ids, Integer productId, Boolean hasStock,
-            Pageable pageable);
+    /**
+     * Tồn theo (sản phẩm, kho) trong phạm vi kho được xem ({@code allWarehouses = false} → chỉ {@code ids}).
+     * Điều kiện dựng động (xem {@link StockMovementRepository#search}): dạng "(:x IS NULL OR cột = :x)" làm MySQL
+     * không dùng được index.
+     */
+    default Page<StockBalance> search(boolean allWarehouses, Collection<Integer> ids, Integer productId,
+            Boolean hasStock, Pageable pageable) {
+        Specification<StockBalance> spec = (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            if (!allWarehouses) {
+                where.add(root.get("warehouseId").in(ids));
+            }
+            if (productId != null) {
+                where.add(cb.equal(root.get("productId"), productId));
+            }
+            if (hasStock != null) {
+                where.add(hasStock ? cb.gt(root.get("qtyOnHand"), 0) : cb.equal(root.get("qtyOnHand"), 0));
+            }
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+        return findAll(spec, pageable);
+    }
 
     @Query("""
             SELECT b FROM StockBalance b
