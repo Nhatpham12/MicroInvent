@@ -8,6 +8,7 @@ import com.microinvent.procurement.domain.OutboxEvent;
 import com.microinvent.procurement.repository.OutboxEventRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -43,6 +44,14 @@ public class ProcurementAudit {
         e.setAggregateId(entityId == null ? 0 : entityId);
         e.setPayload(payload.toMap());
         outbox.save(e);
+    }
+
+    /**
+     * Serial của 1 dòng cho nhật ký: hàng có serial ghi cả danh sách serial (dòng vẫn có số lượng), hàng không serial
+     * (null / rỗng) trả null để {@link #snapshot} bỏ khóa – dòng chỉ còn số lượng.
+     */
+    static List<String> serials(List<String> s) {
+        return s == null || s.isEmpty() ? null : List.copyOf(s);
     }
 
     /** Ảnh chụp các cặp khóa / giá trị (bỏ qua giá trị null). */

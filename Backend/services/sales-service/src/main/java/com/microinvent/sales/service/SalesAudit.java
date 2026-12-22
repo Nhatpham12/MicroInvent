@@ -7,6 +7,7 @@ import com.microinvent.common.event.EventTypes;
 import com.microinvent.tenant.outbox.OutboxWriter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -41,6 +42,14 @@ public class SalesAudit {
                 warehouseId == null ? null : warehouseId.longValue(), SERVICE, action, entity, id, before, after,
                 clientIp());
         outbox.append(EventTypes.AUDIT_LOG, entity, entityId, payload.toMap());
+    }
+
+    /**
+     * Serial của 1 dòng cho nhật ký: hàng có serial ghi cả danh sách serial (dòng vẫn có số lượng), hàng không serial
+     * (null / rỗng) trả null để {@link #snapshot} bỏ khóa – dòng chỉ còn số lượng.
+     */
+    static List<String> serials(List<String> s) {
+        return s == null || s.isEmpty() ? null : List.copyOf(s);
     }
 
     /** Ảnh chụp các cặp khóa / giá trị (bỏ qua giá trị null). */

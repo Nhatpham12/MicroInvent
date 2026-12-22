@@ -190,13 +190,14 @@ public class ReceiptService {
         return ProcurementAudit.snapshot("status", s);
     }
 
-    /** Ảnh chụp cho nhật ký: mã, trạng thái, kho, NCC, tổng tiền, các dòng (không ghi serial – có thể rất dài). */
+    /** Ảnh chụp cho nhật ký: mã, trạng thái, kho, NCC, tổng tiền, các dòng (số lượng; hàng có serial ghi thêm serial). */
     private static Map<String, Object> snapshot(GoodsReceipt r) {
         return ProcurementAudit.snapshot("code", r.getCode(), "status", r.getStatus(), "warehouseId",
                 r.getWarehouseId(), "supplierId", r.getSupplierId(), "receiptDate",
                 r.getReceiptDate() == null ? null : r.getReceiptDate().toString(), "totalAmount", r.getTotalAmount(),
                 "lines", r.getItems().stream().map(i -> ProcurementAudit.snapshot("productId", i.getProductId(),
-                        "qty", i.getQty(), "unitPrice", i.getUnitPrice())).toList());
+                        "qty", i.getQty(), "serials", ProcurementAudit.serials(i.getSerials()), "unitPrice",
+                        i.getUnitPrice())).toList());
     }
 
     /**

@@ -494,7 +494,9 @@ public class TransferService {
         }
         audit("RECEIVE", t, t.getToWarehouseId(), status(StockTransfer.Status.IN_TRANSIT), InventoryAudit.snapshot(
                 "lines", t.getItems().stream().map(i -> InventoryAudit.snapshot("productId", i.getProductId(),
-                        "qtySent", i.getQtySent(), "qtyReceived", i.getQtyReceived())).toList()));
+                        "qtySent", i.getQtySent(), "qtyReceived", i.getQtyReceived(), "serialsReceived",
+                        InventoryAudit.serials(i.getSerialsReceived()), "qtyDamaged", i.getQtyDamaged(),
+                        "serialsDamaged", InventoryAudit.serials(i.getSerialsDamaged()))).toList()));
         return view(t);
     }
 
@@ -717,7 +719,7 @@ public class TransferService {
         return InventoryAudit.snapshot("fromWarehouseId", t.getFromWarehouseId(), "toWarehouseId",
                 t.getToWarehouseId(), "expectedDate", t.getExpectedDate() == null ? null : t.getExpectedDate().toString(),
                 "items", t.getItems().stream().map(i -> InventoryAudit.snapshot("productId", i.getProductId(),
-                        "qtySent", i.getQtySent(), "serialsSent", i.getSerialsSent())).toList());
+                        "qtySent", i.getQtySent(), "serials", InventoryAudit.serials(i.getSerialsSent()))).toList());
     }
 
     // ------------------------------------------------------------------ khóa tồn / serial

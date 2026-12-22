@@ -523,7 +523,7 @@ public class ExportSlipService {
         return SalesAudit.snapshot("status", s);
     }
 
-    /** Ảnh chụp cho nhật ký: mã, trạng thái, kho, khách, tiền, các dòng (không ghi serial – có thể rất dài). */
+    /** Ảnh chụp cho nhật ký: mã, trạng thái, kho, khách, tiền, các dòng (số lượng; hàng có serial ghi thêm serial). */
     static Map<String, Object> snapshot(ExportSlip s) {
         return SalesAudit.snapshot("code", s.getCode(), "status", s.getStatus(), "exportType", s.getExportType(),
                 "warehouseId", s.getWarehouseId(), "customerId", s.getCustomerId(), "totalAmount", s.getTotalAmount(),
@@ -532,7 +532,7 @@ public class ExportSlipService {
 
     private static List<Map<String, Object>> lines(ExportSlip s) {
         return s.getItems().stream().map(i -> SalesAudit.snapshot("productId", i.getProductId(), "qty", i.getQty(),
-                "unitPrice", i.getUnitPrice())).toList();
+                "serials", SalesAudit.serials(i.getSerials()), "unitPrice", i.getUnitPrice())).toList();
     }
 
     // ------------------------------------------------------------------ giữ hàng

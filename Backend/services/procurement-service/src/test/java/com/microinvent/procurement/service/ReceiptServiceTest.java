@@ -188,6 +188,12 @@ class ReceiptServiceTest {
         assertThat(audit).containsEntry("service", "procurement-service").containsEntry("action", "CONFIRM")
                 .containsEntry("entity", "RECEIPT").containsEntry("entityId", "7").containsEntry("userId", 4L)
                 .containsEntry("warehouseId", 1L);
+        // Hàng có serial: ghi cả serial và số lượng; hàng không serial: chỉ số lượng (không có khóa serials).
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> lines = (List<Map<String, Object>>) ((Map<String, Object>) audit.get("after"))
+                .get("lines");
+        assertThat(lines.get(0)).containsEntry("qty", 2).containsEntry("serials", List.of("SN-1", "SN-2"));
+        assertThat(lines.get(1)).containsEntry("qty", 10).doesNotContainKey("serials");
 
         assertThatThrownBy(() -> service.confirm(7)).extracting("code").isEqualTo(ErrorCode.CONFLICT);
     }

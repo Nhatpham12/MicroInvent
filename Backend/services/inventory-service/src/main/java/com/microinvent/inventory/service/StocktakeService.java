@@ -254,7 +254,8 @@ public class StocktakeService {
         audit.record("COUNT", AGGREGATE, s.getId(), s.getWarehouseId(), InventoryAudit.snapshot("status", old),
                 InventoryAudit.snapshot("code", s.getCode(), "status", s.getStatus(), "lines",
                         lines.keySet().stream().map(p -> byProduct.get(p)).map(i -> InventoryAudit.snapshot(
-                                "productId", i.getProductId(), "actualQty", i.getActualQty())).toList()));
+                                "productId", i.getProductId(), "actualQty", i.getActualQty(), "serials",
+                                InventoryAudit.serials(i.getScannedSerials()))).toList()));
         return view(s);
     }
 

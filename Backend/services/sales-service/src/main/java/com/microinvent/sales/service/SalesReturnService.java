@@ -456,7 +456,7 @@ public class SalesReturnService {
                 r.getExchangeValue(), "feeAmount", r.getFeeAmount(), "refundAmount", r.getRefundAmount(),
                 "amountDue", r.getAmountDue(), "newExportSlipId", r.getNewExportSlipId(), "lines",
                 r.getItems().stream().map(i -> SalesAudit.snapshot("productId", i.getProductId(), "qty", i.getQty(),
-                        "condition", i.getItemCondition())).toList());
+                        "serials", SalesAudit.serials(i.getSerials()), "condition", i.getItemCondition())).toList());
     }
 
     /**
