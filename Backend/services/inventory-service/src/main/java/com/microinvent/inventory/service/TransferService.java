@@ -495,7 +495,8 @@ public class TransferService {
         audit("RECEIVE", t, t.getToWarehouseId(), status(StockTransfer.Status.IN_TRANSIT), InventoryAudit.snapshot(
                 "lines", t.getItems().stream().map(i -> InventoryAudit.snapshot("productId", i.getProductId(),
                         "qtySent", i.getQtySent(), "qtyReceived", i.getQtyReceived(), "serialsReceived",
-                        InventoryAudit.serials(i.getSerialsReceived()))).toList()));
+                        InventoryAudit.serials(i.getSerialsReceived()), "qtyDamaged", i.getQtyDamaged(),
+                        "serialsDamaged", InventoryAudit.serials(i.getSerialsDamaged()))).toList()));
         return view(t);
     }
 
