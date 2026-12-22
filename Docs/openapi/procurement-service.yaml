@@ -1,8 +1,6 @@
-# procurement-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 07/12/2026.
-# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
-# Hiện có: phiếu nhập /api/v1/receipts (T22 – Quân): lập nháp, sửa, xác nhận (cộng tồn qua inventory), hủy
-# (đảo tồn); API nội bộ cho thanh toán / công nợ phải trả (sales-service) và cảnh báo (notification-service).
-# Chưa có: in PDF phiếu nhập.
+# procurement-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 22/12/2026 – bản cuối (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/procurement (qua gateway), đổi servers về gateway.
+# Phụ trách: Quân.
 openapi: 3.1.0
 info:
   title: MicroInvent – procurement-service
@@ -17,8 +15,7 @@ paths:
     put:
       tags:
       - Nội bộ – phiếu nhập
-      summary: "Đồng bộ tổng tiền đã trả NCC (giá trị tuyệt đối + version) → paid_amount,\
-        \ payment_status"
+      summary: Đồng bộ tổng tiền đã trả NCC (giá trị tuyệt đối + version) → paid_amount, payment_status
       operationId: updatePaid
       parameters:
       - name: id
@@ -31,15 +28,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PaymentSummaryRequest"
+              $ref: '#/components/schemas/PaymentSummaryRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptPaymentInfo"
+                $ref: '#/components/schemas/ApiResponseReceiptPaymentInfo'
   /api/v1/receipts/{id}:
     get:
       tags:
@@ -54,17 +51,16 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+                $ref: '#/components/schemas/ApiResponseReceiptResponse'
     put:
       tags:
       - Phiếu nhập
-      summary: "Sửa phiếu (đã xác nhận thì đảo tồn theo dòng cũ, cộng theo dòng mớ\
-        i)"
+      summary: Sửa phiếu (đã xác nhận thì đảo tồn theo dòng cũ, cộng theo dòng mới)
       operationId: update
       parameters:
       - name: id
@@ -77,21 +73,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReceiptRequest"
+              $ref: '#/components/schemas/ReceiptRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+                $ref: '#/components/schemas/ApiResponseReceiptResponse'
   /api/v1/receipts:
     get:
       tags:
       - Phiếu nhập
-      summary: "Danh sách phiếu nhập (lọc kho, NCC, trạng thái, khoảng ngày, mã /\
-        \ số HĐ)"
+      summary: Danh sách phiếu nhập (lọc kho, NCC, trạng thái, khoảng ngày, mã / số HĐ)
       operationId: list
       parameters:
       - name: warehouseId
@@ -136,14 +131,14 @@ paths:
         in: query
         required: true
         schema:
-          $ref: "#/components/schemas/Pageable"
+          $ref: '#/components/schemas/Pageable'
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseReceiptResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseReceiptResponse'
     post:
       tags:
       - Phiếu nhập
@@ -153,20 +148,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ReceiptRequest"
+              $ref: '#/components/schemas/ReceiptRequest'
         required: true
       responses:
-        "201":
+        '201':
           description: Created
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+                $ref: '#/components/schemas/ApiResponseReceiptResponse'
   /api/v1/receipts/{id}/confirm:
     post:
       tags:
       - Phiếu nhập
-      summary: "Xác nhận → cộng tồn kho nhận, phát receipt.confirmed"
+      summary: Xác nhận → cộng tồn kho nhận, phát receipt.confirmed
       operationId: confirm
       parameters:
       - name: id
@@ -176,12 +171,12 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+                $ref: '#/components/schemas/ApiResponseReceiptResponse'
   /api/v1/receipts/{id}/cancel:
     post:
       tags:
@@ -196,18 +191,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptResponse"
+                $ref: '#/components/schemas/ApiResponseReceiptResponse'
   /internal/receipts/{id}/payment-info:
     get:
       tags:
       - Nội bộ – phiếu nhập
-      summary: "Thông tin phiếu nhập cho thanh toán (kho, NCC, trạng thái, tổng tiề\
-        n)"
+      summary: Thông tin phiếu nhập cho thanh toán (kho, NCC, trạng thái, tổng tiền)
       operationId: info
       parameters:
       - name: id
@@ -217,17 +211,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseReceiptPaymentInfo"
+                $ref: '#/components/schemas/ApiResponseReceiptPaymentInfo'
   /internal/receipts/payables:
     get:
       tags:
       - Nội bộ – phiếu nhập
-      summary: "Phiếu nhập NCC đã xác nhận (nguồn công nợ phải trả), lọc NCC / kho"
+      summary: Phiếu nhập NCC đã xác nhận (nguồn công nợ phải trả), lọc NCC / kho
       operationId: payables
       parameters:
       - name: supplierId
@@ -243,18 +237,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseListReceiptPaymentInfo"
+                $ref: '#/components/schemas/ApiResponseListReceiptPaymentInfo'
   /internal/alerts:
     get:
       tags:
       - Internal – cảnh báo
-      summary: Phiếu nhập DRAFT chưa xác nhận quá pendingHours giờ (tính từ lần sửa
-        cuối)
+      summary: Phiếu nhập DRAFT chưa xác nhận quá pendingHours giờ (tính từ lần sửa cuối)
       operationId: alerts
       parameters:
       - name: pendingHours
@@ -267,24 +260,24 @@ paths:
           maximum: 720
           minimum: 1
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseListAlertCandidate"
+                $ref: '#/components/schemas/ApiResponseListAlertCandidate'
   /health:
     get:
       tags:
       - health-controller
       operationId: health
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseMapStringObject"
+                $ref: '#/components/schemas/ApiResponseMapStringObject'
 components:
   schemas:
     PaymentSummaryRequest:
@@ -313,10 +306,10 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/ReceiptPaymentInfo"
+          $ref: '#/components/schemas/ReceiptPaymentInfo'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ReceiptPaymentInfo:
       type: object
       properties:
@@ -415,10 +408,10 @@ components:
           type: string
           enum:
           - NONE
-          - "0"
-          - "5"
-          - "8"
-          - "10"
+          - '0'
+          - '5'
+          - '8'
+          - '10'
         note:
           type: string
           maxLength: 2000
@@ -426,7 +419,7 @@ components:
         lines:
           type: array
           items:
-            $ref: "#/components/schemas/Line"
+            $ref: '#/components/schemas/Line'
           maxItems: 200
           minItems: 0
       required:
@@ -438,10 +431,10 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/ReceiptResponse"
+          $ref: '#/components/schemas/ReceiptResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ReceiptResponse:
       type: object
       properties:
@@ -484,10 +477,10 @@ components:
           type: string
           enum:
           - NONE
-          - "0"
-          - "5"
-          - "8"
-          - "10"
+          - '0'
+          - '5'
+          - '8'
+          - '10'
         subtotal:
           type: number
         vatAmount:
@@ -522,7 +515,7 @@ components:
         lines:
           type: array
           items:
-            $ref: "#/components/schemas/Line"
+            $ref: '#/components/schemas/Line'
     ApiResponseListReceiptPaymentInfo:
       type: object
       properties:
@@ -531,10 +524,10 @@ components:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/ReceiptPaymentInfo"
+            $ref: '#/components/schemas/ReceiptPaymentInfo'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     AlertCandidate:
       type: object
       properties:
@@ -567,10 +560,10 @@ components:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/AlertCandidate"
+            $ref: '#/components/schemas/AlertCandidate'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ApiResponseMapStringObject:
       type: object
       properties:
@@ -581,7 +574,7 @@ components:
           additionalProperties: {}
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     Pageable:
       type: object
       properties:
@@ -603,17 +596,17 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseReceiptResponse"
+          $ref: '#/components/schemas/PageResponseReceiptResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     PageResponseReceiptResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/ReceiptResponse"
+            $ref: '#/components/schemas/ReceiptResponse'
         page:
           type: integer
           format: int32

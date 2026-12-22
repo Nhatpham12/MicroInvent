@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -36,6 +37,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 class AuthServiceTest {
 
+    private final IdentityAudit audit = mock(IdentityAudit.class);
+
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-07T02:00:00Z"), ZONE);
     private static final LocalDateTime NOW = LocalDateTime.now(CLOCK);
@@ -65,7 +68,7 @@ class AuthServiceTest {
         props.setSecret("unit-test-secret-unit-test-secret-1234567");
         jwt = new JwtService(props);
         service = new AuthService(users, refreshTokens, histories, settings, scope, ENCODER, jwt, props, CLOCK,
-                "tigernet");
+                "tigernet", audit);
 
         Role role = new Role();
         role.setCode("STOREKEEPER");
@@ -104,6 +107,7 @@ class AuthServiceTest {
         assertThat(user.getFailedLoginCount()).isZero();
         assertThat(user.getLastLoginAt()).isEqualTo(NOW);
         verify(histories).save(any());
+        verify(audit).recordAs(eq(2), eq("thukho"), eq("LOGIN"), eq(2), any(), any());
     }
 
     @Test
@@ -115,6 +119,8 @@ class AuthServiceTest {
 
         assertThat(loginFails("sai").getCode()).isEqualTo(ErrorCode.ACCOUNT_LOCKED);
         assertThat(user.getLockedUntil()).isEqualTo(NOW.plusMinutes(5));
+        // Chỉ lần bị khóa mới vào Nhật ký thao tác (các lần sai lẻ đã có login_histories)
+        verify(audit, times(1)).recordAs(eq(2), eq("thukho"), eq("LOCK"), eq(2), any(), any());
 
         // Đang khóa thì mật khẩu đúng cũng bị từ chối
         assertThat(loginFails("Thukho@123").getCode()).isEqualTo(ErrorCode.ACCOUNT_LOCKED);

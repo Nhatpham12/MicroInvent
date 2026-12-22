@@ -23,6 +23,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -59,10 +60,12 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
     private final WarehouseValidator warehouseValidator;
     private final Clock clock;
+    private final IdentityAudit audit;
 
     public UserService(UserRepository users, RoleRepository roles, RefreshTokenRepository refreshTokens,
             LoginHistoryRepository loginHistories, UserScopeService scopeService, PasswordService passwordService,
-            PasswordEncoder passwordEncoder, WarehouseValidator warehouseValidator, Clock clock) {
+            PasswordEncoder passwordEncoder, WarehouseValidator warehouseValidator, Clock clock,
+            IdentityAudit audit) {
         this.users = users;
         this.roles = roles;
         this.refreshTokens = refreshTokens;
@@ -72,6 +75,7 @@ public class UserService {
         this.passwordEncoder = passwordEncoder;
         this.warehouseValidator = warehouseValidator;
         this.clock = clock;
+        this.audit = audit;
     }
 
     @Transactional(readOnly = true)
@@ -111,7 +115,9 @@ public class UserService {
         u.setPasswordHash(passwordEncoder.encode(req.password()));
         u.setDefaultWarehouseId(req.defaultWarehouseId());
         applyWarehouses(u, warehouses);
-        return toDetail(users.save(u));
+        User saved = users.save(u);
+        audit.record("CREATE", IdentityAudit.USER, saved.getId(), null, auditSnapshot(saved));
+        return toDetail(saved);
     }
 
     public UserDetailResponse update(Integer id, UpdateUserRequest req, Long currentUserId) {
@@ -124,6 +130,7 @@ public class UserService {
         if (isSelf(u, currentUserId) && ADMIN.equals(u.getRole().getCode()) && !ADMIN.equals(role.getCode())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Không thể tự bỏ vai trò quản trị của chính mình");
         }
+        Map<String, Object> before = auditSnapshot(u);
         u.setEmail(email);
         u.setFullName(req.fullName().trim());
         u.setPhone(blankToNull(req.phone()));
@@ -133,12 +140,15 @@ public class UserService {
                 && u.getWarehouses().stream().noneMatch(w -> w.getWarehouseId().equals(u.getDefaultWarehouseId()))) {
             u.setDefaultWarehouseId(null);
         }
+        audit.record("UPDATE", IdentityAudit.USER, u.getId(), before, auditSnapshot(u));
         return toDetail(u);
     }
 
     public UserDetailResponse changeStatus(Integer id, UserStatusRequest req, Long currentUserId) {
         User u = scopeService.loadWithScope(id);
         LocalDateTime now = LocalDateTime.now(clock);
+        boolean wasActive = u.isActive();
+        boolean wasLocked = u.isLocked(now);
         if (Boolean.FALSE.equals(req.active())) {
             if (isSelf(u, currentUserId)) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "Không thể tự vô hiệu hóa tài khoản của mình");
@@ -152,6 +162,14 @@ public class UserService {
             u.setFailedLoginCount(0);
             u.setLockedUntil(null);
         }
+        if (wasActive != u.isActive()) {
+            audit.record(u.isActive() ? "ENABLE" : "DISABLE", IdentityAudit.USER, u.getId(), null,
+                    IdentityAudit.snapshot("username", u.getUsername()));
+        }
+        if (wasLocked && Boolean.TRUE.equals(req.unlock())) {
+            audit.record("UNLOCK", IdentityAudit.USER, u.getId(), null,
+                    IdentityAudit.snapshot("username", u.getUsername()));
+        }
         return toDetail(u);
     }
 
@@ -159,8 +177,10 @@ public class UserService {
         User u = scopeService.loadWithScope(id);
         checkWarehouses(u.getRole(), req.warehouses(), req.defaultWarehouseId());
         requireExistingWarehouses(req.warehouses(), req.defaultWarehouseId());
+        Map<String, Object> before = warehouseSnapshot(u);
         applyWarehouses(u, req.warehouses());
         u.setDefaultWarehouseId(req.defaultWarehouseId());
+        audit.record("ASSIGN_WAREHOUSES", IdentityAudit.USER, u.getId(), before, warehouseSnapshot(u));
         return toDetail(u);
     }
 
@@ -269,6 +289,25 @@ public class UserService {
 
     private static long nz(Long v) {
         return v == null ? 0 : v;
+    }
+
+    /** Trường nhận diện cho nhật ký (không có mật khẩu / hash). */
+    private static Map<String, Object> auditSnapshot(User u) {
+        Map<String, Object> m = IdentityAudit.snapshot("username", u.getUsername(), "email", u.getEmail(),
+                "fullName", u.getFullName(), "phone", u.getPhone(), "role", u.getRole().getCode(),
+                "defaultWarehouseId", u.getDefaultWarehouseId());
+        m.putAll(warehouseSnapshot(u));
+        return m;
+    }
+
+    /** Danh sách kho được gán dạng {warehouseId, canWrite}, sắp theo id để so sánh trước / sau dễ đọc. */
+    private static Map<String, Object> warehouseSnapshot(User u) {
+        List<Map<String, Object>> list = u.getWarehouses().stream()
+                .sorted(Comparator.comparing(UserWarehouse::getWarehouseId))
+                .map(w -> Map.<String, Object>of("warehouseId", w.getWarehouseId(), "canWrite", w.isCanWrite()))
+                .toList();
+        return IdentityAudit.snapshot("username", u.getUsername(), "warehouses", list,
+                "defaultWarehouseId", u.getDefaultWarehouseId());
     }
 
     private UserSummaryResponse toSummary(User u, LocalDateTime now) {

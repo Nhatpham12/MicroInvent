@@ -3,6 +3,7 @@ package com.microinvent.identity.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -39,6 +40,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 class UserServiceTest {
 
+    private final IdentityAudit audit = mock(IdentityAudit.class);
+
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-12T02:00:00Z"),
             ZoneId.of("Asia/Ho_Chi_Minh"));
     private static final LocalDateTime NOW = LocalDateTime.now(CLOCK);
@@ -64,7 +67,7 @@ class UserServiceTest {
         inventory = mock(InventoryClient.class);
         when(inventory.exists(any())).thenReturn(ApiResponse.ok(new InventoryClient.WarehouseExists(List.of(), List.of())));
         service = new UserService(users, roles, refreshTokens, histories, scope, mock(PasswordService.class),
-                new BCryptPasswordEncoder(4), new WarehouseValidator(inventory), CLOCK);
+                new BCryptPasswordEncoder(4), new WarehouseValidator(inventory), CLOCK, audit);
 
         admin = role("ADMIN", true);
         storekeeper = role("STOREKEEPER", false);
@@ -166,6 +169,8 @@ class UserServiceTest {
         assertThat(res.locked()).isFalse();
         assertThat(target.getFailedLoginCount()).isZero();
         verify(refreshTokens).revokeAllByUserId(5, NOW);
+        verify(audit).record(eq("DISABLE"), eq(IdentityAudit.USER), eq(5), any(), any());
+        verify(audit).record(eq("UNLOCK"), eq(IdentityAudit.USER), eq(5), any(), any());
     }
 
     @Test

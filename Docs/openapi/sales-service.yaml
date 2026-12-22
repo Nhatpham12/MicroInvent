@@ -1,8 +1,6 @@
-# sales-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), sinh lại 07/12/2026.
-# Sinh lại khi đổi API: chạy service rồi tải http://localhost:<port>/v3/api-docs, đổi servers về gateway.
-# Hiện có: phiếu xuất /api/v1/exports (T31), đổi / trả /api/v1/sales-returns (T42 – bảng phí 3.8 đang là
-# bảng tạm trong application.yml) – Quân;
-# thanh toán /api/v1/payments, công nợ /api/v1/debts, tra bảo hành /api/v1/warranty (T34) – Nhật.
+# sales-service – SINH TỰ ĐỘNG từ springdoc (GET /v3/api-docs của service, profile dev), 22/12/2026 – bản cuối (T54).
+# Sinh lại khi đổi API: chạy service rồi tải http://localhost:8080/api-docs/sales (qua gateway), đổi servers về gateway.
+# Phụ trách: Quân (phiếu xuất, đổi trả) + Nhật (thanh toán, công nợ, bảo hành).
 openapi: 3.1.0
 info:
   title: MicroInvent – sales-service
@@ -27,17 +25,16 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
     put:
       tags:
       - Phiếu xuất
-      summary: Sửa phiếu khi chưa xuất (giữ lại hàng theo dòng mới; phiếu đã xác nhận
-        quay về chờ xác nhận)
+      summary: Sửa phiếu khi chưa xuất (giữ lại hàng theo dòng mới; phiếu đã xác nhận quay về chờ xác nhận)
       operationId: update
       parameters:
       - name: id
@@ -50,21 +47,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ExportSlipRequest"
+              $ref: '#/components/schemas/ExportSlipRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
   /api/v1/sales-returns:
     get:
       tags:
       - Đổi trả
-      summary: "Danh sách phiếu đổi trả (lọc kho nhận trả, phiếu gốc, trạng thái,\
-        \ loại, ngày tạo)"
+      summary: Danh sách phiếu đổi trả (lọc kho nhận trả, phiếu gốc, trạng thái, loại, ngày tạo)
       operationId: list
       parameters:
       - name: warehouseId
@@ -130,37 +126,35 @@ paths:
         schema:
           type: string
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseSalesReturnResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseSalesReturnResponse'
     post:
       tags:
       - Đổi trả
-      summary: Lập phiếu đổi / trả (kho nhận trả bất kỳ); hàng đổi được giữ ngay –
-        PDT-
+      summary: Lập phiếu đổi / trả (kho nhận trả bất kỳ); hàng đổi được giữ ngay – PDT-
       operationId: create
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SalesReturnRequest"
+              $ref: '#/components/schemas/SalesReturnRequest'
         required: true
       responses:
-        "201":
+        '201':
           description: Created
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseSalesReturnResponse"
+                $ref: '#/components/schemas/ApiResponseSalesReturnResponse'
   /api/v1/sales-returns/{id}/complete:
     post:
       tags:
       - Đổi trả
-      summary: "Hoàn tất: nhập hàng trả, xuất hàng đổi, ghi số hoàn / số khách trả\
-        \ thêm"
+      summary: 'Hoàn tất: nhập hàng trả, xuất hàng đổi, ghi số hoàn / số khách trả thêm'
       operationId: complete
       parameters:
       - name: id
@@ -170,17 +164,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseSalesReturnResponse"
+                $ref: '#/components/schemas/ApiResponseSalesReturnResponse'
   /api/v1/sales-returns/{id}/cancel:
     post:
       tags:
       - Đổi trả
-      summary: "Hủy phiếu nháp – hủy phiếu xuất hàng đổi, nhả hàng giữ"
+      summary: Hủy phiếu nháp – hủy phiếu xuất hàng đổi, nhả hàng giữ
       operationId: cancel
       parameters:
       - name: id
@@ -190,37 +184,36 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseSalesReturnResponse"
+                $ref: '#/components/schemas/ApiResponseSalesReturnResponse'
   /api/v1/sales-returns/quote:
     post:
       tags:
       - Đổi trả
-      summary: "Báo giá phí đổi / trả theo bảng 3.8 (số ngày từ lúc xuất, loại đổ\
-        i) – không lưu"
+      summary: Báo giá phí đổi / trả theo bảng 3.8 (số ngày từ lúc xuất, loại đổi) – không lưu
       operationId: quote
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SalesReturnRequest"
+              $ref: '#/components/schemas/SalesReturnRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseSalesReturnResponse"
+                $ref: '#/components/schemas/ApiResponseSalesReturnResponse'
   /api/v1/payments:
     get:
       tags:
       - Thanh toán
-      summary: "Lịch sử thanh toán (?refType&refId, chiều, hình thức, khoảng ngày)"
+      summary: Lịch sử thanh toán (?refType&refId, chiều, hình thức, khoảng ngày)
       operationId: list_1
       parameters:
       - name: refType
@@ -288,19 +281,18 @@ paths:
         schema:
           type: string
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponsePaymentResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponsePaymentResponse'
     post:
       tags:
       - Thanh toán
-      summary: "Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho\
-        \ phiếu nhập; hoàn tiền khách theo phiếu đổi trả (SALES_RETURN, chỉ OUT,\
-        \ tổng ≤ refundAmount). Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lạ\
-        i thanh toán đã ghi, không ghi lần 2"
+      summary: 'Ghi nhận thanh toán / hoàn tiền / trừ cọc cho phiếu bán; trả NCC cho phiếu nhập; hoàn tiền khách theo phiếu
+        đổi trả (SALES_RETURN, chỉ OUT, tổng ≤ refundAmount). Header Idempotency-Key (khuyên dùng): gửi lại cùng key trả lại
+        thanh toán đã ghi, không ghi lần 2'
       operationId: create_1
       parameters:
       - name: Idempotency-Key
@@ -312,21 +304,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PaymentRequest"
+              $ref: '#/components/schemas/PaymentRequest'
         required: true
       responses:
-        "201":
+        '201':
           description: Created
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePaymentResult"
+                $ref: '#/components/schemas/ApiResponsePaymentResult'
   /api/v1/exports:
     get:
       tags:
       - Phiếu xuất
-      summary: "Danh sách phiếu xuất (lọc kho, khách, trạng thái, loại, khoảng ngà\
-        y tạo, mã phiếu)"
+      summary: Danh sách phiếu xuất (lọc kho, khách, trạng thái, loại, khoảng ngày tạo, mã phiếu)
       operationId: list_2
       parameters:
       - name: warehouseId
@@ -399,37 +390,35 @@ paths:
         schema:
           type: string
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseExportSlipResponse'
     post:
       tags:
       - Phiếu xuất
-      summary: "Tạo phiếu xuất (giữ hàng tại kho xuất; thiếu hàng → lưu chưa giữ,\
-        \ trả shortages để tách phiếu)"
+      summary: Tạo phiếu xuất (giữ hàng tại kho xuất; thiếu hàng → lưu chưa giữ, trả shortages để tách phiếu)
       operationId: create_2
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ExportSlipRequest"
+              $ref: '#/components/schemas/ExportSlipRequest'
         required: true
       responses:
-        "201":
+        '201':
           description: Created
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
   /api/v1/exports/{id}/split:
     post:
       tags:
       - Phiếu xuất
-      summary: "Tách phiếu theo kho: chuyển một phần số lượng / serial sang phiếu\
-        \ con ở kho khác rồi giữ hàng lại"
+      summary: 'Tách phiếu theo kho: chuyển một phần số lượng / serial sang phiếu con ở kho khác rồi giữ hàng lại'
       operationId: split
       parameters:
       - name: id
@@ -442,20 +431,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SplitRequest"
+              $ref: '#/components/schemas/SplitRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
   /api/v1/exports/{id}/export:
     post:
       tags:
       - Phiếu xuất
-      summary: "Xuất kho: trừ tồn, ghi giá vốn + bảo hành, phát export.exported"
+      summary: 'Xuất kho: trừ tồn, ghi giá vốn + bảo hành, phát export.exported'
       operationId: export
       parameters:
       - name: id
@@ -465,17 +454,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
   /api/v1/exports/{id}/confirm:
     post:
       tags:
       - Phiếu xuất
-      summary: "Xác nhận: chờ xác nhận → đã xác nhận (phải giữ đủ hàng)"
+      summary: 'Xác nhận: chờ xác nhận → đã xác nhận (phải giữ đủ hàng)'
       operationId: confirm
       parameters:
       - name: id
@@ -485,17 +474,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
   /api/v1/exports/{id}/cancel:
     post:
       tags:
       - Phiếu xuất
-      summary: "Hủy phiếu chưa xuất, nhả hàng đang giữ"
+      summary: Hủy phiếu chưa xuất, nhả hàng đang giữ
       operationId: cancel_1
       parameters:
       - name: id
@@ -505,12 +494,12 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseExportSlipResponse"
+                $ref: '#/components/schemas/ApiResponseExportSlipResponse'
   /api/v1/exports/check-availability:
     post:
       tags:
@@ -521,20 +510,59 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/AvailabilityRequest"
+              $ref: '#/components/schemas/AvailabilityRequest'
         required: true
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseJsonNode"
+                $ref: '#/components/schemas/ApiResponseJsonNode'
+  /internal/debts/receivable-summary:
+    get:
+      tags:
+      - Internal – công nợ
+      summary: Tổng phải thu theo phạm vi kho (warehouseIds bỏ trống = mọi kho), khách nợ nhiều nhất, phiếu quá hạn lâu nhất
+      operationId: receivableSummary
+      parameters:
+      - name: warehouseIds
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: integer
+            format: int32
+      - name: overdueDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          maximum: 3650
+          minimum: 1
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+          maximum: 500
+          minimum: 1
+      responses:
+        '200':
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: '#/components/schemas/ApiResponseReceivableSummary'
   /internal/alerts:
     get:
       tags:
       - Internal – cảnh báo
-      summary: "Phiếu bán quá hạn thanh toán, phiếu xuất chờ xác nhận lâu"
+      summary: Phiếu bán quá hạn thanh toán, phiếu xuất chờ xác nhận lâu
       operationId: alerts
       parameters:
       - name: debtOverdueDays
@@ -556,30 +584,29 @@ paths:
           maximum: 720
           minimum: 1
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseListAlertCandidate"
+                $ref: '#/components/schemas/ApiResponseListAlertCandidate'
   /health:
     get:
       tags:
       - health-controller
       operationId: health
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseMapStringObject"
+                $ref: '#/components/schemas/ApiResponseMapStringObject'
   /api/v1/warranty/lookup:
     get:
       tags:
       - Bảo hành
-      summary: "Tra bảo hành theo serial hoặc mã SP: phiếu bán, khách, hạn BH, kho\
-        \ xuất, vị trí hiện tại"
+      summary: 'Tra bảo hành theo serial hoặc mã SP: phiếu bán, khách, hạn BH, kho xuất, vị trí hiện tại'
       operationId: lookup
       parameters:
       - name: serial
@@ -593,12 +620,12 @@ paths:
         schema:
           type: string
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseWarrantyLookupResponse"
+                $ref: '#/components/schemas/ApiResponseWarrantyLookupResponse'
   /api/v1/sales-returns/{id}:
     get:
       tags:
@@ -613,18 +640,17 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponseSalesReturnResponse"
+                $ref: '#/components/schemas/ApiResponseSalesReturnResponse'
   /api/v1/exports/{id}/pdf:
     get:
       tags:
       - Phiếu xuất
-      summary: "In phiếu xuất PDF (tên + địa chỉ kho xuất, khách, dòng hàng, serial,\
-        \ bảo hành)"
+      summary: In phiếu xuất PDF (tên + địa chỉ kho xuất, khách, dòng hàng, serial, bảo hành)
       operationId: pdf
       parameters:
       - name: id
@@ -634,7 +660,7 @@ paths:
           type: integer
           format: int32
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
@@ -645,8 +671,7 @@ paths:
     get:
       tags:
       - Công nợ
-      summary: "Công nợ phải trả NCC (phiếu nhập đã xác nhận còn nợ), kèm danh sá\
-        ch phiếu"
+      summary: Công nợ phải trả NCC (phiếu nhập đã xác nhận còn nợ), kèm danh sách phiếu
       operationId: suppliers
       parameters:
       - name: warehouseId
@@ -681,18 +706,17 @@ paths:
           format: int32
           default: 20
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseSupplierDebtResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseSupplierDebtResponse'
   /api/v1/debts/overdue:
     get:
       tags:
       - Công nợ
-      summary: "Phiếu bán nợ quá hạn (quá hạn ghi trên phiếu, hoặc ≥ overdueDays ngà\
-        y kể từ ngày xuất; bỏ trống = DEBT_OVERDUE_DAYS)"
+      summary: Phiếu bán nợ quá hạn (quá hạn ghi trên phiếu, hoặc ≥ overdueDays ngày kể từ ngày xuất; bỏ trống = DEBT_OVERDUE_DAYS)
       operationId: overdue
       parameters:
       - name: warehouseId
@@ -730,18 +754,17 @@ paths:
           format: int32
           default: 20
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseOverdueDebtResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseOverdueDebtResponse'
   /api/v1/debts/customers:
     get:
       tags:
       - Công nợ
-      summary: "Công nợ theo khách hàng (phiếu bán đã xuất còn nợ, đã trừ cọc), nợ\
-        \ nhiều nhất trước"
+      summary: Công nợ theo khách hàng (phiếu bán đã xuất còn nợ, đã trừ cọc), nợ nhiều nhất trước
       operationId: customers
       parameters:
       - name: warehouseId
@@ -790,12 +813,12 @@ paths:
           format: int32
           default: 20
       responses:
-        "200":
+        '200':
           description: OK
           content:
             '*/*':
               schema:
-                $ref: "#/components/schemas/ApiResponsePageResponseCustomerDebtResponse"
+                $ref: '#/components/schemas/ApiResponsePageResponseCustomerDebtResponse'
 components:
   schemas:
     ExportSlipRequest:
@@ -828,10 +851,10 @@ components:
           type: string
           enum:
           - NONE
-          - "0"
-          - "5"
-          - "8"
-          - "10"
+          - '0'
+          - '5'
+          - '8'
+          - '10'
         depositAmount:
           type: number
           minimum: 0
@@ -848,7 +871,7 @@ components:
         lines:
           type: array
           items:
-            $ref: "#/components/schemas/Line"
+            $ref: '#/components/schemas/Line'
           maxItems: 200
           minItems: 0
       required:
@@ -890,10 +913,10 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/ExportSlipResponse"
+          $ref: '#/components/schemas/ExportSlipResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ExportSlipResponse:
       type: object
       properties:
@@ -942,10 +965,10 @@ components:
           type: string
           enum:
           - NONE
-          - "0"
-          - "5"
-          - "8"
-          - "10"
+          - '0'
+          - '5'
+          - '8'
+          - '10'
         subtotal:
           type: number
         vatAmount:
@@ -991,11 +1014,11 @@ components:
         lines:
           type: array
           items:
-            $ref: "#/components/schemas/Line"
+            $ref: '#/components/schemas/Line'
         shortages:
           type: array
           items:
-            $ref: "#/components/schemas/Shortage"
+            $ref: '#/components/schemas/Shortage'
         unavailableSerials:
           type: array
           items:
@@ -1003,7 +1026,7 @@ components:
         splitSlips:
           type: array
           items:
-            $ref: "#/components/schemas/ExportSlipResponse"
+            $ref: '#/components/schemas/ExportSlipResponse'
     OtherWarehouse:
       type: object
       properties:
@@ -1033,7 +1056,7 @@ components:
         otherWarehouses:
           type: array
           items:
-            $ref: "#/components/schemas/OtherWarehouse"
+            $ref: '#/components/schemas/OtherWarehouse'
     ReturnLine:
       type: object
       properties:
@@ -1073,13 +1096,13 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ReturnLine"
+            $ref: '#/components/schemas/ReturnLine'
           maxItems: 200
           minItems: 0
         exchangeItems:
           type: array
           items:
-            $ref: "#/components/schemas/Line"
+            $ref: '#/components/schemas/Line'
           maxItems: 200
           minItems: 0
       required:
@@ -1092,10 +1115,10 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/SalesReturnResponse"
+          $ref: '#/components/schemas/SalesReturnResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ReturnItemView:
       type: object
       properties:
@@ -1184,7 +1207,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ReturnItemView"
+            $ref: '#/components/schemas/ReturnItemView'
     PaymentRequest:
       type: object
       properties:
@@ -1235,10 +1258,10 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PaymentResult"
+          $ref: '#/components/schemas/PaymentResult'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     Document:
       type: object
       properties:
@@ -1313,9 +1336,9 @@ components:
       type: object
       properties:
         payment:
-          $ref: "#/components/schemas/PaymentResponse"
+          $ref: '#/components/schemas/PaymentResponse'
         document:
-          $ref: "#/components/schemas/Document"
+          $ref: '#/components/schemas/Document'
     Allocation:
       type: object
       properties:
@@ -1325,7 +1348,7 @@ components:
         lines:
           type: array
           items:
-            $ref: "#/components/schemas/Line"
+            $ref: '#/components/schemas/Line'
           maxItems: 200
           minItems: 0
       required:
@@ -1337,7 +1360,7 @@ components:
         allocations:
           type: array
           items:
-            $ref: "#/components/schemas/Allocation"
+            $ref: '#/components/schemas/Allocation'
           maxItems: 20
           minItems: 0
       required:
@@ -1351,7 +1374,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/Item"
+            $ref: '#/components/schemas/Item'
           maxItems: 200
           minItems: 0
       required:
@@ -1376,11 +1399,130 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/JsonNode"
+          $ref: '#/components/schemas/JsonNode'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     JsonNode: {}
+    ApiResponseReceivableSummary:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/ReceivableSummary'
+        meta: {}
+        error:
+          $ref: '#/components/schemas/ApiError'
+    CustomerDebtResponse:
+      type: object
+      properties:
+        customerId:
+          type: integer
+          format: int32
+        customerCode:
+          type: string
+        customerName:
+          type: string
+        phone:
+          type: string
+        slipCount:
+          type: integer
+          format: int32
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        depositRemaining:
+          type: number
+        netOutstanding:
+          type: number
+        overdueAmount:
+          type: number
+        overdueSlipCount:
+          type: integer
+          format: int32
+        oldestExportDate:
+          type: string
+          format: date
+    OverdueDebtResponse:
+      type: object
+      properties:
+        slipId:
+          type: integer
+          format: int32
+        slipCode:
+          type: string
+        warehouseId:
+          type: integer
+          format: int32
+        customerId:
+          type: integer
+          format: int32
+        customerCode:
+          type: string
+        customerName:
+          type: string
+        phone:
+          type: string
+        exportDate:
+          type: string
+          format: date-time
+        dueDate:
+          type: string
+          format: date
+        daysSinceExport:
+          type: integer
+          format: int64
+        daysOverdue:
+          type: integer
+          format: int64
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+    ReceivableSummary:
+      type: object
+      properties:
+        overdueDays:
+          type: integer
+          format: int32
+        customerCount:
+          type: integer
+          format: int32
+        slipCount:
+          type: integer
+          format: int32
+        totalAmount:
+          type: number
+        paidAmount:
+          type: number
+        outstanding:
+          type: number
+        depositRemaining:
+          type: number
+        netOutstanding:
+          type: number
+        overdueAmount:
+          type: number
+        overdueSlipCount:
+          type: integer
+          format: int32
+        overdueCustomerCount:
+          type: integer
+          format: int32
+        topCustomers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerDebtResponse'
+        overdueSlips:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverdueDebtResponse'
     AlertCandidate:
       type: object
       properties:
@@ -1413,10 +1555,10 @@ components:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/AlertCandidate"
+            $ref: '#/components/schemas/AlertCandidate'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ApiResponseMapStringObject:
       type: object
       properties:
@@ -1427,17 +1569,17 @@ components:
           additionalProperties: {}
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     ApiResponseWarrantyLookupResponse:
       type: object
       properties:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/WarrantyLookupResponse"
+          $ref: '#/components/schemas/WarrantyLookupResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     CurrentLocation:
       type: object
       properties:
@@ -1519,26 +1661,26 @@ components:
         sales:
           type: array
           items:
-            $ref: "#/components/schemas/Sale"
+            $ref: '#/components/schemas/Sale'
         current:
-          $ref: "#/components/schemas/CurrentLocation"
+          $ref: '#/components/schemas/CurrentLocation'
     ApiResponsePageResponseSalesReturnResponse:
       type: object
       properties:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseSalesReturnResponse"
+          $ref: '#/components/schemas/PageResponseSalesReturnResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     PageResponseSalesReturnResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/SalesReturnResponse"
+            $ref: '#/components/schemas/SalesReturnResponse'
         page:
           type: integer
           format: int32
@@ -1557,17 +1699,17 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponsePaymentResponse"
+          $ref: '#/components/schemas/PageResponsePaymentResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     PageResponsePaymentResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/PaymentResponse"
+            $ref: '#/components/schemas/PaymentResponse'
         page:
           type: integer
           format: int32
@@ -1586,17 +1728,17 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseExportSlipResponse"
+          $ref: '#/components/schemas/PageResponseExportSlipResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     PageResponseExportSlipResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/ExportSlipResponse"
+            $ref: '#/components/schemas/ExportSlipResponse'
         page:
           type: integer
           format: int32
@@ -1615,17 +1757,17 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseSupplierDebtResponse"
+          $ref: '#/components/schemas/PageResponseSupplierDebtResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
+          $ref: '#/components/schemas/ApiError'
     PageResponseSupplierDebtResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/SupplierDebtResponse"
+            $ref: '#/components/schemas/SupplierDebtResponse'
         page:
           type: integer
           format: int32
@@ -1683,62 +1825,24 @@ components:
         receipts:
           type: array
           items:
-            $ref: "#/components/schemas/Receipt"
+            $ref: '#/components/schemas/Receipt'
     ApiResponsePageResponseOverdueDebtResponse:
       type: object
       properties:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseOverdueDebtResponse"
+          $ref: '#/components/schemas/PageResponseOverdueDebtResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
-    OverdueDebtResponse:
-      type: object
-      properties:
-        slipId:
-          type: integer
-          format: int32
-        slipCode:
-          type: string
-        warehouseId:
-          type: integer
-          format: int32
-        customerId:
-          type: integer
-          format: int32
-        customerCode:
-          type: string
-        customerName:
-          type: string
-        phone:
-          type: string
-        exportDate:
-          type: string
-          format: date-time
-        dueDate:
-          type: string
-          format: date
-        daysSinceExport:
-          type: integer
-          format: int64
-        daysOverdue:
-          type: integer
-          format: int64
-        totalAmount:
-          type: number
-        paidAmount:
-          type: number
-        outstanding:
-          type: number
+          $ref: '#/components/schemas/ApiError'
     PageResponseOverdueDebtResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/OverdueDebtResponse"
+            $ref: '#/components/schemas/OverdueDebtResponse'
         page:
           type: integer
           format: int32
@@ -1757,50 +1861,17 @@ components:
         success:
           type: boolean
         data:
-          $ref: "#/components/schemas/PageResponseCustomerDebtResponse"
+          $ref: '#/components/schemas/PageResponseCustomerDebtResponse'
         meta: {}
         error:
-          $ref: "#/components/schemas/ApiError"
-    CustomerDebtResponse:
-      type: object
-      properties:
-        customerId:
-          type: integer
-          format: int32
-        customerCode:
-          type: string
-        customerName:
-          type: string
-        phone:
-          type: string
-        slipCount:
-          type: integer
-          format: int32
-        totalAmount:
-          type: number
-        paidAmount:
-          type: number
-        outstanding:
-          type: number
-        depositRemaining:
-          type: number
-        netOutstanding:
-          type: number
-        overdueAmount:
-          type: number
-        overdueSlipCount:
-          type: integer
-          format: int32
-        oldestExportDate:
-          type: string
-          format: date
+          $ref: '#/components/schemas/ApiError'
     PageResponseCustomerDebtResponse:
       type: object
       properties:
         content:
           type: array
           items:
-            $ref: "#/components/schemas/CustomerDebtResponse"
+            $ref: '#/components/schemas/CustomerDebtResponse'
         page:
           type: integer
           format: int32

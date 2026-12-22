@@ -1,6 +1,7 @@
 package com.microinvent.identity.service;
 
 import com.microinvent.common.context.TenantContext;
+import com.microinvent.common.context.UserContextHolder;
 import com.microinvent.common.exception.BusinessException;
 import com.microinvent.common.exception.ErrorCode;
 import com.microinvent.common.security.JwtPrincipal;
@@ -54,11 +55,12 @@ public class AuthService {
     private final JwtProperties jwtProperties;
     private final Clock clock;
     private final String defaultTenant;
+    private final IdentityAudit audit;
 
     public AuthService(UserRepository users, RefreshTokenRepository refreshTokens,
             LoginHistoryRepository loginHistories, SettingService settings, UserScopeService scopeService,
             PasswordEncoder passwordEncoder, JwtService jwtService, JwtProperties jwtProperties, Clock clock,
-            @Value("${microinvent.tenant.default-tenant:tigernet}") String defaultTenant) {
+            @Value("${microinvent.tenant.default-tenant:tigernet}") String defaultTenant, IdentityAudit audit) {
         this.users = users;
         this.refreshTokens = refreshTokens;
         this.loginHistories = loginHistories;
@@ -69,6 +71,7 @@ public class AuthService {
         this.jwtProperties = jwtProperties;
         this.clock = clock;
         this.defaultTenant = defaultTenant;
+        this.audit = audit;
     }
 
     public TokenResponse login(LoginRequest req, ClientInfo client) {
@@ -97,6 +100,7 @@ public class AuthService {
         user.setLockedUntil(null);
         user.setLastLoginAt(now);
         recordLogin(user.getId(), user.getUsername(), true, client, now);
+        audit.recordAs(user.getId(), user.getUsername(), "LOGIN", user.getId(), null, client.ip());
         return issueTokens(scopeService.loadWithScope(user.getId()), client, now);
     }
 
@@ -126,7 +130,12 @@ public class AuthService {
         refreshTokens.findByTokenHash(TokenHasher.sha256(rawRefreshToken))
                 .filter(t -> currentUserId == null || t.getUserId().longValue() == currentUserId)
                 .filter(t -> t.getRevokedAt() == null)
-                .ifPresent(t -> t.setRevokedAt(now));
+                .ifPresent(t -> {
+                    t.setRevokedAt(now);
+                    // Gọi đăng xuất có thể không kèm access token (hết hạn) → ghi theo chủ của refresh token.
+                    audit.recordAs(t.getUserId(), UserContextHolder.get().username(), "LOGOUT", t.getUserId(),
+                            null, null);
+                });
     }
 
     private void onWrongPassword(User user, ClientInfo client, LocalDateTime now) {
@@ -137,6 +146,11 @@ public class AuthService {
         if (failed >= maxFailed) {
             user.setFailedLoginCount(0);
             user.setLockedUntil(now.plusMinutes(lockMinutes));
+            // Bị khóa do sai mật khẩu liên tiếp: đưa lên Nhật ký thao tác để admin thấy (lần sai lẻ chỉ ở
+            // login_histories). noRollbackFor của class giữ dòng outbox khi ném lỗi.
+            audit.recordAs(user.getId(), user.getUsername(), "LOCK", user.getId(),
+                    IdentityAudit.snapshot("lockedUntil", user.getLockedUntil().truncatedTo(ChronoUnit.SECONDS)
+                            .toString(), "failedAttempts", failed), client.ip());
             throw locked(user);
         }
         user.setFailedLoginCount(failed);

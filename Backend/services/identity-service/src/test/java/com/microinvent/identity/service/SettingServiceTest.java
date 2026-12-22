@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.microinvent.common.exception.BusinessException;
@@ -18,6 +20,8 @@ import org.junit.jupiter.api.Test;
 
 class SettingServiceTest {
 
+    private final IdentityAudit audit = mock(IdentityAudit.class);
+
     private SettingService service;
     private SystemSetting holdDays;
     private SystemSetting maxFailed;
@@ -25,7 +29,7 @@ class SettingServiceTest {
     @BeforeEach
     void setUp() {
         SystemSettingRepository repo = mock(SystemSettingRepository.class);
-        service = new SettingService(repo, Clock.systemDefaultZone());
+        service = new SettingService(repo, Clock.systemDefaultZone(), audit);
         holdDays = setting("HOLD_DAYS", "3");
         maxFailed = setting("MAX_FAILED_LOGIN", "5");
         when(repo.findAllById(any())).thenReturn(List.of(holdDays, maxFailed));
@@ -45,6 +49,14 @@ class SettingServiceTest {
         assertThat(holdDays.getValue()).isEqualTo("5");
         assertThat(holdDays.getUpdatedBy()).isEqualTo(1);
         assertThat(holdDays.getUpdatedAt()).isNotNull();
+        verify(audit).record("UPDATE", IdentityAudit.SYSTEM_SETTING, null, Map.of("HOLD_DAYS", "3"),
+                Map.of("HOLD_DAYS", "5"));
+    }
+
+    @Test
+    void unchangedValuesAreNotAudited() {
+        service.update(Map.of("HOLD_DAYS", "3"), 1);
+        verify(audit, never()).record(any(), any(), any(), any(), any());
     }
 
     @Test

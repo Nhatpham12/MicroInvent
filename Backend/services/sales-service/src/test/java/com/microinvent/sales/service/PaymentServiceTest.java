@@ -51,6 +51,7 @@ class PaymentServiceTest {
     private ReceiptPaymentSyncDao receiptLocks;
     private ReceiptPaymentSync receiptSync;
     private PaymentService service;
+    private PaymentAudit audit;
 
     @BeforeEach
     void setUp() {
@@ -60,8 +61,9 @@ class PaymentServiceTest {
         procurement = mock(ProcurementClient.class);
         receiptLocks = mock(ReceiptPaymentSyncDao.class);
         receiptSync = mock(ReceiptPaymentSync.class);
+        audit = mock(PaymentAudit.class);
         service = new PaymentService(payments, documents, salesReturns, procurement, receiptLocks, receiptSync,
-                TransactionOperations.withoutTransaction(), CLOCK);
+                TransactionOperations.withoutTransaction(), CLOCK, audit);
         when(payments.saveAndFlush(any(Payment.class))).thenAnswer(inv -> {
             Payment p = inv.getArgument(0);
             p.setId(100L);
@@ -108,6 +110,7 @@ class PaymentServiceTest {
         assertThat(r.payment().note()).isEqualTo("ghi chú");
         assertThat(r.payment().paidAt()).isEqualTo(LocalDateTime.now(CLOCK));
         assertThat(r.payment().createdBy()).isEqualTo(5);
+        verify(audit).recordCreated(any(Payment.class), any(), eq(1));
     }
 
     @Test
@@ -127,6 +130,7 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> service.create(req(Payment.RefType.EXPORT_SLIP, Payment.Direction.IN, "100000.01",
                 Payment.Method.CASH))).satisfies(t -> assertThat(code(t)).isEqualTo(ErrorCode.VALIDATION_ERROR));
         verify(payments, never()).saveAndFlush(any());
+        verify(audit, never()).recordCreated(any(), any(), any());
     }
 
     @Test
@@ -248,6 +252,8 @@ class PaymentServiceTest {
         assertThat(r.document().outstanding()).isEqualByComparingTo("0");
         assertThat(r.document().paymentStatus()).isEqualTo("PAID");
         verify(documents, never()).updateSlipPayment(any(), any(), any());
+        // Hoàn tiền đổi trả cũng vào Nhật ký thao tác, theo mã phiếu đổi trả và kho nhận trả (lần vượt số không ghi)
+        verify(audit).recordCreated(any(Payment.class), eq("PDT-2026-0010"), eq(1));
     }
 
     @Test

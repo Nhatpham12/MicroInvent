@@ -33,10 +33,12 @@ public class SettingService {
 
     private final SystemSettingRepository repository;
     private final Clock clock;
+    private final IdentityAudit audit;
 
-    public SettingService(SystemSettingRepository repository, Clock clock) {
+    public SettingService(SystemSettingRepository repository, Clock clock, IdentityAudit audit) {
         this.repository = repository;
         this.clock = clock;
+        this.audit = audit;
     }
 
     @Transactional(readOnly = true)
@@ -73,12 +75,21 @@ public class SettingService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, ErrorCode.VALIDATION_ERROR.defaultMessage(),
                     errors);
         }
+        Map<String, Object> before = new LinkedHashMap<>();
+        Map<String, Object> after = new LinkedHashMap<>();
         values.forEach((key, value) -> {
             SystemSetting s = existing.get(key);
+            if (!value.trim().equals(s.getValue())) {
+                before.put(key, s.getValue());
+                after.put(key, value.trim());
+            }
             s.setValue(value.trim());
             s.setUpdatedBy(updatedBy);
             s.setUpdatedAt(LocalDateTime.now(clock));
         });
+        if (!after.isEmpty()) {
+            audit.record("UPDATE", IdentityAudit.SYSTEM_SETTING, null, before, after);
+        }
         return list();
     }
 

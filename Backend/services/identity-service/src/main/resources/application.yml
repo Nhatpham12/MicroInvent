@@ -54,6 +54,9 @@ microinvent:
   internal:
     # Bắt buộc đặt INTERNAL_API_KEY; thiếu thì service không khởi động.
     api-key: ${INTERNAL_API_KEY}
+  outbox:
+    # Event audit.log ghi vào outbox_events cùng transaction, job đẩy lên RabbitMQ mỗi 2 giây
+    enabled: true
   mail:
     from: ${MAIL_FROM:no-reply@microinvent.local}
   # Tài khoản ADMIN đầu tiên cho môi trường thật (không chạy profile dev). Chỉ tạo khi tenant CHƯA có ADMIN nào;
