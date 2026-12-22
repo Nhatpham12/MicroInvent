@@ -5,7 +5,11 @@ import { deleteRow, fetchGroups, getRow, listRows, saveRow } from '../../api/cat
 import type { GroupOption, PageData } from '../../api/catalog'
 import { errorMessage } from '../../api/http'
 import { AppShell } from '../../components/AppShell'
-import { catalogConfigs } from './catalogData'
+import {
+  catalogConfigs,
+  refreshSelectedCatalogRows,
+  serializeCatalogRows,
+} from './catalogData'
 import type { CatalogConfig, CatalogField, CatalogKind, CatalogRow, Option } from './catalogData'
 import './CatalogPage.css'
 
@@ -65,7 +69,8 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
   const [result, setResult] = useState<{ key: string; page?: PageData<CatalogRow>; truncated?: boolean; error?: string }>()
   const [reloadKey, setReloadKey] = useState(0)
   const [groups, setGroups] = useState<GroupOption[]>([])
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [selectedRows, setSelectedRows] = useState<CatalogRow[]>([])
+  const selectedIds = selectedRows.map((row) => row.id)
   const [dialog, setDialog] = useState<'create' | 'edit' | 'view' | null>(null)
   const [editingRow, setEditingRow] = useState<CatalogRow | undefined>()
   const [saving, setSaving] = useState(false)
@@ -90,7 +95,11 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
     if (config.tabParam && activeTab !== 'all') params[config.tabParam] = activeTab
 
     listRows(kind, params)
-      .then((loaded) => !cancelled && setResult({ key: requestKey, page: loaded.page, truncated: loaded.truncated }))
+      .then((loaded) => {
+        if (cancelled) return
+        setSelectedRows((current) => refreshSelectedCatalogRows(current, loaded.page.content))
+        setResult({ key: requestKey, page: loaded.page, truncated: loaded.truncated })
+      })
       .catch((error) => !cancelled && setResult({ key: requestKey, error: errorMessage(error) }))
     return () => {
       cancelled = true
@@ -107,7 +116,7 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
 
   function resetPaging() {
     setPage(0)
-    setSelectedIds([])
+    setSelectedRows([])
   }
 
   function changeFilter(key: string, value: string) {
@@ -211,7 +220,7 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
     try {
       await deleteRow(kind, row.id)
       showToast('Đã xóa.')
-      setSelectedIds((current) => current.filter((id) => id !== row.id))
+      setSelectedRows((current) => current.filter((selected) => selected.id !== row.id))
       // Xóa dòng cuối của trang cuối thì lùi một trang.
       if (rows.length === 1 && page > 0) setPage(page - 1)
       else reload()
@@ -220,14 +229,35 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
     }
   }
 
-  function toggleRow(id: number) {
-    setSelectedIds((current) => (current.includes(id) ? current.filter((selected) => selected !== id) : [...current, id]))
+  function toggleRow(row: CatalogRow) {
+    setSelectedRows((current) =>
+      current.some((selected) => selected.id === row.id)
+        ? current.filter((selected) => selected.id !== row.id)
+        : [...current, row],
+    )
   }
 
   function toggleVisibleRows() {
-    const ids = rows.map((row) => row.id)
-    const allSelected = ids.length > 0 && ids.every((id) => selectedIds.includes(id))
-    setSelectedIds((current) => (allSelected ? current.filter((id) => !ids.includes(id)) : [...new Set([...current, ...ids])]))
+    const ids = new Set(rows.map((row) => row.id))
+    const allSelected = rows.length > 0 && rows.every((row) => selectedIds.includes(row.id))
+    setSelectedRows((current) =>
+      allSelected
+        ? current.filter((row) => !ids.has(row.id))
+        : [...current, ...rows.filter((row) => !selectedIds.includes(row.id))],
+    )
+  }
+
+  function exportSelectedRows() {
+    const csv = serializeCatalogRows(config.columns, selectedRows, displayValue)
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${kind}-selected.csv`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    showToast(`Đã xuất ${selectedRows.length} bản ghi đã chọn.`)
   }
 
   function optionsOf(source: { options?: Option[]; optionsFrom?: 'groups' }): Option[] {
@@ -309,9 +339,16 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
           </div>
 
           {selectedIds.length > 0 && (
-            <div className="selection-bar" role="status">
+            <div className="selection-bar selection-actions" role="status">
               Đã chọn {selectedIds.length} bản ghi
-              <button className="text-action" onClick={() => setSelectedIds([])} type="button">
+              <button
+                className="catalog-primary-button selection-export-button"
+                onClick={exportSelectedRows}
+                type="button"
+              >
+                Xuất đã chọn
+              </button>
+              <button className="text-action" onClick={() => setSelectedRows([])} type="button">
                 Bỏ chọn
               </button>
             </div>
@@ -353,7 +390,7 @@ function CatalogView({ kind }: { kind: CatalogKind }) {
                       <input
                         aria-label={`Chọn ${row.name}`}
                         checked={selectedIds.includes(row.id)}
-                        onChange={() => toggleRow(row.id)}
+                        onChange={() => toggleRow(row)}
                         type="checkbox"
                       />
                     </td>

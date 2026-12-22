@@ -207,6 +207,23 @@
   font-size: 13px;
 }
 
+.selection-actions {
+  min-height: 56px;
+  flex-wrap: wrap;
+  padding: 6px 20px;
+}
+
+.selection-export-button {
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 12px;
+}
+
+.selection-actions .text-action {
+  min-height: 44px;
+  padding: 0 6px;
+}
+
 .catalog-table-scroll {
   width: 100%;
   overflow-x: auto;
