@@ -132,7 +132,7 @@ public class HoldService {
         // Mỗi serial 1 lượt giữ nhưng là 1 thao tác của người dùng: ghi 1 dòng, entityId = lượt giữ đầu tiên.
         audit.record("CREATE", ENTITY, result.get(0).id(), req.warehouseId(), null, InventoryAudit.snapshot(
                 "holdIds", result.stream().map(HoldView::id).toList(), "productId", req.productId(),
-                "qty", req.qty(), "serials", serials.isEmpty() ? null : serials, "customerId", req.customerId(),
+                "qty", req.qty(), "serials", InventoryAudit.serials(serials), "customerId", req.customerId(),
                 "customerName", req.customerName(), "expiresAt", expiresAt.toString()));
         return result;
     }
@@ -238,7 +238,7 @@ public class HoldService {
         movements.save(m);
         audit.record("MARK_DAMAGED", "DAMAGED", req.productId(), req.warehouseId(),
                 InventoryAudit.snapshot("qtyDamaged", before), InventoryAudit.snapshot("productId", req.productId(),
-                        "qty", req.qty(), "serials", serials.isEmpty() ? null : serials, "qtyDamaged", before + req.qty()));
+                        "qty", req.qty(), "serials", InventoryAudit.serials(serials), "qtyDamaged", before + req.qty()));
         return new DamagedResult(b.getProductId(), b.getWarehouseId(), b.getQtyOnHand(), b.getQtyHold(),
                 b.getQtyDamaged(), b.available());
     }

@@ -360,7 +360,8 @@ public class RentalService {
                         "returnCode", r.getCode(), "returnDate", r.getReturnDate().toString(), "overdueDays",
                         r.getOverdueDays(), "penaltyAmount", r.getPenaltyAmount(), "depositDeducted",
                         r.getDepositDeducted(), "lines", req.items().stream().map(l -> RentalAudit.snapshot(
-                                "rentalItemId", l.rentalItemId(), "qty", l.qty())).toList()));
+                                "rentalItemId", l.rentalItemId(), "qty", l.qty(), "serials", RentalAudit.serials(l.serials())))
+                                .toList()));
         return RentalResponse.of(c, today, true);
     }
 
@@ -517,7 +518,8 @@ public class RentalService {
                 "warehouseId", c.getWarehouseId(), "customerId", c.getCustomerId(), "startDate",
                 c.getStartDate().toString(), "dueDate", c.getDueDate().toString(), "depositAmount",
                 c.getDepositAmount(), "lines", c.getItems().stream().map(i -> RentalAudit.snapshot("productId",
-                        i.getProductId(), "qty", i.getQty(), "dailyRate", i.getDailyRate())).toList());
+                        i.getProductId(), "qty", i.getQty(), "serials", RentalAudit.serials(i.getSerials()), "dailyRate",
+                        i.getDailyRate())).toList());
     }
 
     /** Các trường sửa được (hạn trả, tiền cọc, ghi chú). */
